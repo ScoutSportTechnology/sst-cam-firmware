@@ -25,9 +25,9 @@ struct TrackSet {
 };
 
 struct VirtualCameraPose {
-    float center_x{3750};
-    float center_y{1080};
-    float crop_width{3840};
+    float center_x{0};
+    float center_y{0};
+    float crop_width{0};
 };
 
 }  // namespace sst::vision

@@ -1,9 +1,12 @@
-#include <gtest/gtest.h>
-
 #include "domain/vision/services/director.hpp"
+
+#include <gtest/gtest.h>
 
 namespace sst::vision {
 namespace {
+
+// Synthetic timestamps and view positions are deliberate input fixtures.
+// NOLINTBEGIN(readability-magic-numbers)
 
 TEST(VisionDirector, EmptyAndStaleObservationsReturnSafeCenteredPose) {
     Director director;
@@ -11,8 +14,8 @@ TEST(VisionDirector, EmptyAndStaleObservationsReturnSafeCenteredPose) {
     EXPECT_NEAR(center.center_x, 3750, 1);
     EXPECT_NEAR(center.center_y, 1080, 1);
     EXPECT_EQ(center.crop_width, 3840);
-    TrackSet old{0, 1'000'000'000, {}, Track{1, DetectionClass::kBall,
-                                              {6500, 900, 20, 20}, 0, 0, 1.0F}};
+    TrackSet old{
+        0, 1'000'000'000, {}, Track{1, DetectionClass::kBall, {6500, 900, 20, 20}, 0, 0, 1.0F}};
     const auto stale = director.Pose(old, 4'000'000'000);
     EXPECT_NEAR(stale.center_x, 3750, 1);
 }
@@ -20,8 +23,8 @@ TEST(VisionDirector, EmptyAndStaleObservationsReturnSafeCenteredPose) {
 TEST(VisionDirector, BallGuidesSmoothBoundedPoseAtThirtyFramesPerSecond) {
     Director director;
     director.Pose({}, 1'000'000'000);
-    TrackSet action{1, 1'000'000'000, {}, Track{1, DetectionClass::kBall,
-                                                 {7000, 1100, 20, 20}, 0, 0, 1.0F}};
+    TrackSet action{
+        1, 1'000'000'000, {}, Track{1, DetectionClass::kBall, {7000, 1100, 20, 20}, 0, 0, 1.0F}};
     const auto first = director.Pose(action, 1'033'333'333);
     EXPECT_GT(first.center_x, 3750);
     EXPECT_LT(first.center_x, 3900);
@@ -32,11 +35,12 @@ TEST(VisionDirector, BallGuidesSmoothBoundedPoseAtThirtyFramesPerSecond) {
 
 TEST(VisionDirector, RefusesObservationsBeyondLookAhead) {
     Director director;
-    TrackSet future{1, 3'000'000'000, {}, Track{1, DetectionClass::kBall,
-                                                 {7000, 1100, 20, 20}, 0, 0, 1.0F}};
+    TrackSet future{
+        1, 3'000'000'000, {}, Track{1, DetectionClass::kBall, {7000, 1100, 20, 20}, 0, 0, 1.0F}};
     const auto pose = director.Pose(future, 1'000'000'000);
     EXPECT_NEAR(pose.center_x, 3750, 1);
 }
 
+// NOLINTEND(readability-magic-numbers)
 }  // namespace
 }  // namespace sst::vision

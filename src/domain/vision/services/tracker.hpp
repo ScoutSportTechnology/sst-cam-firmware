@@ -12,7 +12,7 @@ namespace sst::vision {
 class Tracker {
    public:
     explicit Tracker(const ICameraGeometry& geometry) : geometry_(geometry) {}
-    TrackSet Update(const DetectionSet& detections);
+    auto Update(const DetectionSet& detections) -> TrackSet;
 
    private:
     struct State {
@@ -20,6 +20,16 @@ class Tracker {
         std::uint64_t observed_ns{0};
         std::uint64_t age_ns{0};
     };
+
+    struct AssociationContext {
+        DetectionClass kind;
+        float max_distance;
+        std::uint64_t timestamp_ns;
+        std::uint64_t elapsed_ns;
+    };
+
+    auto UpdateClass(std::vector<State>& states, const std::vector<ProjectedDetection>& projected,
+                     AssociationContext context) -> void;
 
     const ICameraGeometry& geometry_;
     std::vector<State> persons_;

@@ -10,7 +10,8 @@ namespace sst::vision {
 class ICameraGeometry {
    public:
     virtual ~ICameraGeometry() = default;
-    virtual std::optional<ProjectedDetection> ToPanorama(const Detection& detection) const = 0;
+    [[nodiscard]] virtual auto ToPanorama(const Detection& detection) const
+        -> std::optional<ProjectedDetection> = 0;
 };
 
 }  // namespace sst::vision
