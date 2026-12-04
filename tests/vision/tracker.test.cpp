@@ -2,13 +2,200 @@
 
 #include <gtest/gtest.h>
 
+#include <cmath>
+
 #include "adapters/vision/rig-estimate-geometry.hpp"
+#include "domain/vision/services/evaluation.hpp"
 
 namespace sst::vision {
 namespace {
 
 // Synthetic timestamps, boxes, and scores are deliberate input fixtures.
 // NOLINTBEGIN(readability-magic-numbers)
+
+TEST(VisionTracker, LowConfidenceDetectionRestoresConfirmedIdWithoutNewBirth) {
+    RigEstimateGeometry geometry;
+    Tracker tracker(geometry);
+    tracker.Update(
+        {1,
+         1'000'000'000,
+         "noisy",
+         0,
+         {{0, DetectionClass::kPerson, DetectionRole::kPlayer, {1000, 900, 50, 120}, 0.9F}}});
+    const auto confirmed = tracker.Update(
+        {2,
+         1'066'666'667,
+         "noisy",
+         0,
+         {{0, DetectionClass::kPerson, DetectionRole::kPlayer, {1005, 900, 50, 120}, 0.9F}}});
+    ASSERT_EQ(confirmed.persons.size(), 1);
+    const auto low = tracker.Update(
+        {3,
+         1'133'333'334,
+         "noisy",
+         0,
+         {{0, DetectionClass::kPerson, DetectionRole::kPlayer, {1010, 900, 50, 120}, 0.3F},
+          {0, DetectionClass::kPerson, DetectionRole::kUnknown, {3000, 900, 50, 120}, 0.3F}}});
+    ASSERT_EQ(low.persons.size(), 1);
+    EXPECT_EQ(low.persons.front().id, confirmed.persons.front().id);
+    EXPECT_NEAR(low.persons.front().box.x, 1010, 4);
+    EXPECT_EQ(tracker.Update({4, 1'200'000'000, "noisy", 0, {}}).persons.size(), 1);
+}
+
+TEST(VisionTracker, RecoversLostPersonBeforeOneSecondButExpiresAfter) {
+    RigEstimateGeometry geometry;
+    Tracker tracker(geometry);
+    tracker.Update(
+        {1,
+         1'000'000'000,
+         "oracle",
+         0,
+         {{0, DetectionClass::kPerson, DetectionRole::kPlayer, {1000, 900, 60, 140}, 0.9F}}});
+    const auto confirmed = tracker.Update(
+        {2,
+         1'066'666'667,
+         "oracle",
+         0,
+         {{0, DetectionClass::kPerson, DetectionRole::kPlayer, {1005, 900, 60, 140}, 0.9F}}});
+    ASSERT_EQ(confirmed.persons.size(), 1);
+    const auto lost = tracker.Update({3, 1'666'666'667, "oracle", 0, {}});
+    EXPECT_TRUE(lost.persons.empty());
+    const auto recovered = tracker.Update(
+        {4,
+         1'800'000'000,
+         "oracle",
+         0,
+         {{0, DetectionClass::kPerson, DetectionRole::kPlayer, {1010, 900, 60, 140}, 0.9F}}});
+    ASSERT_EQ(recovered.persons.size(), 1);
+    EXPECT_EQ(recovered.persons.front().id, confirmed.persons.front().id);
+    tracker.Update({5, 3'000'000'000, "oracle", 0, {}});
+    const auto expired = tracker.Update(
+        {6,
+         3'066'666'667,
+         "oracle",
+         0,
+         {{0, DetectionClass::kPerson, DetectionRole::kPlayer, {1010, 900, 60, 140}, 0.9F}}});
+    ASSERT_EQ(expired.persons.size(), 1);
+    EXPECT_NE(expired.persons.front().id, confirmed.persons.front().id);
+}
+
+TEST(VisionTracker, KeepsThreePlayerIdsThroughOneMiss) {
+    RigEstimateGeometry geometry;
+    Tracker tracker(geometry);
+    const auto first = tracker.Update(
+        {1,
+         1'000'000'000,
+         "oracle",
+         0,
+         {{0, DetectionClass::kPerson, DetectionRole::kPlayer, {800, 900, 60, 140}, 0.9F},
+          {0, DetectionClass::kPerson, DetectionRole::kPlayer, {1200, 900, 60, 140}, 0.9F},
+          {0, DetectionClass::kPerson, DetectionRole::kPlayer, {1600, 900, 60, 140}, 0.9F}}});
+    ASSERT_EQ(first.persons.size(), 3);
+    const auto missed = tracker.Update(
+        {2,
+         1'066'666'667,
+         "oracle",
+         0,
+         {{0, DetectionClass::kPerson, DetectionRole::kPlayer, {805, 900, 60, 140}, 0.9F},
+          {0, DetectionClass::kPerson, DetectionRole::kPlayer, {1605, 900, 60, 140}, 0.9F}}});
+    ASSERT_EQ(missed.persons.size(), 3);
+    const auto recovered = tracker.Update(
+        {3,
+         1'133'333'334,
+         "oracle",
+         0,
+         {{0, DetectionClass::kPerson, DetectionRole::kPlayer, {810, 900, 60, 140}, 0.9F},
+          {0, DetectionClass::kPerson, DetectionRole::kPlayer, {1210, 900, 60, 140}, 0.9F},
+          {0, DetectionClass::kPerson, DetectionRole::kPlayer, {1610, 900, 60, 140}, 0.9F}}});
+    ASSERT_EQ(recovered.persons.size(), 3);
+    for (std::size_t index = 0; index < 3; ++index) {
+        EXPECT_EQ(recovered.persons[index].id, first.persons[index].id);
+    }
+}
+
+TEST(VisionTracker, PlayerMetricsKeepsAllThreeMatchedAcrossSingleMiss) {
+    RigEstimateGeometry geometry;
+    Tracker tracker(geometry);
+    PlayerMetrics metrics;
+    const auto observe = [&](std::uint64_t pair, std::uint64_t time,
+                             std::vector<Detection> detections,
+                             const std::vector<GroundTruthPerson>& truth) {
+        const auto tracks = tracker.Update({pair, time, "oracle", 0, std::move(detections)});
+        metrics.Observe(truth, tracks.persons);
+    };
+    observe(1, 1'000'000'000,
+            {{0, DetectionClass::kPerson, DetectionRole::kPlayer, {800, 900, 60, 140}, 0.9F},
+             {0, DetectionClass::kPerson, DetectionRole::kPlayer, {1200, 900, 60, 140}, 0.9F},
+             {0, DetectionClass::kPerson, DetectionRole::kPlayer, {1600, 900, 60, 140}, 0.9F}},
+            {{1, {800, 900, 60, 140}}, {2, {1200, 900, 60, 140}}, {3, {1600, 900, 60, 140}}});
+    observe(2, 1'066'666'667,
+            {{0, DetectionClass::kPerson, DetectionRole::kPlayer, {805, 900, 60, 140}, 0.9F},
+             {0, DetectionClass::kPerson, DetectionRole::kPlayer, {1605, 900, 60, 140}, 0.9F}},
+            {{1, {805, 900, 60, 140}}, {2, {1205, 900, 60, 140}}, {3, {1605, 900, 60, 140}}});
+    observe(3, 1'133'333'334,
+            {{0, DetectionClass::kPerson, DetectionRole::kPlayer, {810, 900, 60, 140}, 0.9F},
+             {0, DetectionClass::kPerson, DetectionRole::kPlayer, {1210, 900, 60, 140}, 0.9F},
+             {0, DetectionClass::kPerson, DetectionRole::kPlayer, {1610, 900, 60, 140}, 0.9F}},
+            {{1, {810, 900, 60, 140}}, {2, {1210, 900, 60, 140}}, {3, {1610, 900, 60, 140}}});
+    EXPECT_EQ(metrics.matched_instances(), 9);
+    EXPECT_EQ(metrics.id_switches(), 0);
+}
+
+TEST(VisionTracker, OneFrameFalsePositiveDoesNotBecomeAVisibleTrack) {
+    RigEstimateGeometry geometry;
+    Tracker tracker(geometry);
+    tracker.Update({1, 1'000'000'000, "oracle", 0, {}});
+    const auto candidate = tracker.Update(
+        {2,
+         1'066'666'667,
+         "oracle",
+         0,
+         {{0, DetectionClass::kPerson, DetectionRole::kPlayer, {1000, 900, 60, 140}, 0.9F}}});
+    EXPECT_TRUE(candidate.persons.empty());
+    EXPECT_TRUE(tracker.Update({3, 1'133'333'334, "oracle", 0, {}}).persons.empty());
+    const auto confirmed = tracker.Update(
+        {4,
+         1'200'000'000,
+         "oracle",
+         0,
+         {{0, DetectionClass::kPerson, DetectionRole::kPlayer, {1005, 900, 60, 140}, 0.9F}}});
+    EXPECT_TRUE(confirmed.persons.empty());
+    const auto fresh = tracker.Update(
+        {5,
+         1'266'666'667,
+         "oracle",
+         0,
+         {{0, DetectionClass::kPerson, DetectionRole::kPlayer, {1010, 900, 60, 140}, 0.9F}}});
+    ASSERT_EQ(fresh.persons.size(), 1);
+}
+
+TEST(VisionTracker, PredictsFiniteBoundedPersonAfterIrregularAndStaleTimestamps) {
+    RigEstimateGeometry geometry;
+    Tracker tracker(geometry);
+    tracker.Update(
+        {1,
+         1'000'000'000,
+         "oracle",
+         0,
+         {{0, DetectionClass::kPerson, DetectionRole::kPlayer, {3650, 900, 60, 140}, 0.9F}}});
+    const auto moving = tracker.Update(
+        {2,
+         1'010'000'000,
+         "oracle",
+         0,
+         {{0, DetectionClass::kPerson, DetectionRole::kPlayer, {3750, 900, 60, 140}, 0.9F}}});
+    ASSERT_EQ(moving.persons.size(), 1);
+    const auto stale = tracker.Update({0, 1'005'000'000, "oracle", 0, {}});
+    EXPECT_FLOAT_EQ(stale.persons[0].box.x, moving.persons[0].box.x);
+    const auto missed = tracker.Update({3, 1'300'000'000, "oracle", 0, {}});
+    ASSERT_EQ(missed.persons.size(), 1);
+    const auto& person = missed.persons[0];
+    EXPECT_EQ(person.id, moving.persons[0].id);
+    EXPECT_TRUE(std::isfinite(person.box.x));
+    EXPECT_LE(person.box.x + person.box.w, 7500);
+    EXPECT_GE(person.box.x, 0);
+    EXPECT_LT(std::abs(person.vx), 3000);
+}
 
 TEST(VisionTracker, KeepsPersonIdentityAcrossMissAndOverlap) {
     RigEstimateGeometry geometry;
@@ -300,8 +487,8 @@ TEST(VisionTracker, RetainsTwoIdsThroughCrossingWithReversedDetectionOrder) {
     ASSERT_EQ(crossed.persons.size(), 2);
     EXPECT_EQ(crossed.persons[0].id, left_id);
     EXPECT_EQ(crossed.persons[1].id, right_id);
-    EXPECT_NEAR(crossed.persons[0].box.x, 1120, 1);
-    EXPECT_NEAR(crossed.persons[1].box.x, 1080, 1);
+    EXPECT_NEAR(crossed.persons[0].box.x, 1120, 4);
+    EXPECT_NEAR(crossed.persons[1].box.x, 1080, 4);
 }
 
 // NOLINTEND(readability-magic-numbers)
