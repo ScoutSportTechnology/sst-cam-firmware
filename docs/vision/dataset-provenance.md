@@ -61,4 +61,17 @@ The full untiled CPU outputs have **900 paired frames each** and were validated 
 | 117093 | 900 | 20,730 | 14,257 | 68.77% | 6,066 | 1.266 | 49:49 | 1,051,972 |
 | 118575 | 900 | 21,598 | 11,949 | 55.32% | 3,950 | 2.981 | 1:07:55 | 1,053,696 |
 
+On the **identical first 30 selected frames** of each clip (source indices `floor(n × 25/15)`, n=0..29, ending at source frame 48), the same offline scorer gives the following paired comparison. Counts include both camera views, and unmatched detections are only *unmatched against person annotations*, not proven non-person images.
+
+| Match | Input | Frames | GT camera-person instances | Matched (IoU ≥0.5) | Recall | Unmatched person predictions | Median per-frame inference (s) | End-to-end wall time | Peak RSS (KiB) |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 117093 | Untiled | 30 | 848 | 652 | 76.89% | 203 | 1.199 | — | — |
+| 117093 | 2×1 tiled | 30 | 848 | 738 | 87.03% | 271 | 9.021 | 5:35 | 1,048,980 |
+| 118575 | Untiled | 30 | 735 | 466 | 63.40% | 115 | 1.151 | — | — |
+| 118575 | 2×1 tiled | 30 | 735 | 544 | 74.01% | 181 | 8.642 | 5:04 | 1,049,884 |
+
+On this limited subset, tiling increases camera-person recall by **10.14 and 10.61 percentage points** respectively, while adding 68 and 66 unmatched person predictions. Untiled subset inference times are extracted from the full runs, so their **end-to-end subset wall time and RSS were not separately measured**. These 30-frame results do not justify a claim about full-window tiled recall or throughput.
+
 Per-frame `inference_latency_ns` covers virtual-camera resampling and inference but excludes video seeking and model loading; `/usr/bin/time` measures the whole process. CPU execution is much slower than 15 Hz. GT provides no sports-ball labels, so sports-ball quality cannot be assessed.
+
+The scorer is an **external analysis artifact**, not production tracking code; source and outputs are in `/root/setup/vision-p2-tracker/replays-v2/`. Per-camera recall counts a person in each visible camera, while the tracker table in [tracker-evaluation.md](tracker-evaluation.md) scores unique panorama GT persons. Source video/annotations are not committed.
