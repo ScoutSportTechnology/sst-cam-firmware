@@ -3,15 +3,103 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <sstream>
 #include <string>
 #include <utility>
 
+#include "adapters/vision/replay-detector.hpp"
 #include "adapters/vision/replay-evaluation.hpp"
+#include "adapters/vision/replay-split-geometry.hpp"
 #include "adapters/vision/rig-estimate-geometry.hpp"
 #include "domain/vision/services/evaluation.hpp"
 
 namespace sst::vision {
 namespace {
+
+TEST(VisionReplayEvaluation, V2HeaderRequiresValidatedExactSplit) {
+    const std::string geometry =
+        R"("geometry":{"width":7500,"height":2160,"max_reprojection_error_px":0,"cameras":[{"id":0,"width":3840,"height":2160,"offset_x":0,"offset_y":0},{"id":1,"width":3840,"height":2160,"offset_x":3660,"offset_y":0}]})";
+    const auto parse = [](const std::string& header) {
+        std::istringstream stream(header + "\n");
+        return ReplayDetector(stream).SplitGeometry();
+    };
+    const auto valid =
+        std::string(
+            R"({"schema_version":2,"source":"oracle","params":{},"cameras":[{"id":0,"width":3840,"height":2160},{"id":1,"width":3840,"height":2160}],)") +
+        geometry + "}";
+    const auto split = parse(valid);
+    if (!split) {
+        FAIL() << "Valid replay split metadata must parse";
+        return;
+    }
+    EXPECT_EQ(split.value().cameras[1].offset_x, 3660);
+    EXPECT_THROW(parse(R"({"schema_version":2,"source":"oracle","params":{},"cameras":[]})"),
+                 std::invalid_argument);
+    for (const auto& [field, value] :
+         {std::pair{"\"offset_x\":3660", "\"offset_x\":3659"},
+          std::pair{"\"width\":7500", "\"width\":7499"},
+          std::pair{"\"height\":2160", "\"height\":2161"},
+          std::pair{"\"max_reprojection_error_px\":0", "\"max_reprojection_error_px\":-1"},
+          std::pair{"\"id\":1", "\"id\":2"}, std::pair{"\"offset_y\":0", "\"offset_y\":-1"}}) {
+        auto bad = valid;
+        bad.replace(bad.find(field), std::string(field).size(), value);
+        EXPECT_THROW(parse(bad), std::invalid_argument) << field;
+    }
+    auto nonfinite = valid;
+    nonfinite.replace(nonfinite.find("\"max_reprojection_error_px\":0"),
+                      std::string("\"max_reprojection_error_px\":0").size(),
+                      "\"max_reprojection_error_px\":1e999");
+    EXPECT_THROW(parse(nonfinite), std::invalid_argument);
+}
+
+TEST(VisionReplayEvaluation, MetadataOnlyEvaluatorProjectsRightCameraExactly) {
+    const auto root = std::filesystem::temp_directory_path() / "vision-v2-projects";
+    std::filesystem::create_directories(root);
+    const auto replay = root / "replay.jsonl";
+    const auto truth = root / "truth.jsonl";
+    {
+        std::ofstream stream(replay);
+        stream
+            << R"({"schema_version":2,"source":"oracle","params":{},"cameras":[{"id":0,"width":3840,"height":2160},{"id":1,"width":3840,"height":2160}],"geometry":{"width":7500,"height":2160,"max_reprojection_error_px":0,"cameras":[{"id":0,"width":3840,"height":2160,"offset_x":0,"offset_y":0},{"id":1,"width":3840,"height":2160,"offset_x":3660,"offset_y":0}]}})"
+            << '\n';
+        stream
+            << R"({"pair_id":0,"sensor_timestamp_ns":0,"source_id":"oracle","inference_latency_ns":0,"detections":[{"camera":1,"class":"person","role":"player","box":{"x":0,"y":200,"w":73.2421875,"h":160},"confidence":0.9}]})"
+            << '\n';
+    }
+    {
+        std::ofstream stream(truth);
+        stream
+            << R"({"schema_version":1,"frame_width":4096,"frame_height":1080,"fps":25,"source":"test"})"
+            << '\n';
+        stream
+            << R"({"pair_id":0,"sensor_timestamp_ns":0,"persons":[{"id":7,"box":{"x":1998.848,"y":100,"w":40,"h":80}}]})"
+            << '\n';
+    }
+    const auto result = EvaluateReplay({replay, truth});
+    EXPECT_EQ(result.players.matched_instances(), 1);
+    std::filesystem::remove_all(root);
+}
+
+TEST(VisionReplayEvaluation, MetadataOnlyEvaluatorRejectsV1WithoutGeometry) {
+    const auto root = std::filesystem::temp_directory_path() / "vision-v2-required";
+    std::filesystem::create_directories(root);
+    const auto replay = root / "replay.jsonl";
+    const auto truth = root / "truth.jsonl";
+    {
+        std::ofstream stream(replay);
+        stream
+            << R"({"schema_version":1,"cameras":[{"id":0,"width":3840,"height":2160},{"id":1,"width":3840,"height":2160}],"source":"oracle","params":{}})"
+            << '\n';
+    }
+    {
+        std::ofstream stream(truth);
+        stream
+            << R"({"schema_version":1,"frame_width":4096,"frame_height":1080,"fps":25,"source":"test"})"
+            << '\n';
+    }
+    EXPECT_THROW(EvaluateReplay({replay, truth}), std::invalid_argument);
+    std::filesystem::remove_all(root);
+}
 
 TEST(VisionReplayEvaluation, ProcessesDetectorJsonlAndGroundTruthSidecar) {
     const auto root =

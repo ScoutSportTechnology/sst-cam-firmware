@@ -31,7 +31,7 @@ class ReplayTests(unittest.TestCase):
         replays.generate_gt(self.gt, "117093", [0, 1, 2], sidecar)
         replays.generate_oracle(self.gt, "117093", [0, 1, 2], output)
         header, first, second, third = self.read_jsonl(output)
-        self.assertEqual(header["schema_version"], 1)
+        self.assertEqual(header["schema_version"], 2)
         self.assertEqual(header["cameras"], [{"id": 0, "width": 3840, "height": 2160}, {"id": 1, "width": 3840, "height": 2160}])
         self.assertEqual(first["pair_id"], 0)
         self.assertEqual(first["sensor_timestamp_ns"], 0)
@@ -53,6 +53,22 @@ class ReplayTests(unittest.TestCase):
             {"pair_id": 2, "sensor_timestamp_ns": 80_000_000, "persons": [
                 {"id": 13, "box": {"x": 4090.0, "y": 100.0, "w": 20.0, "h": 40.0}}]},
         ])
+
+    def test_v2_header_declares_exact_split_and_preserves_record_rows(self):
+        output = self.root / "oracle.jsonl"
+        replays.generate_oracle(self.gt, "117093", [0, 1], output)
+        header, *rows = self.read_jsonl(output)
+        self.assertEqual(header["schema_version"], 2)
+        self.assertEqual(header["geometry"], {
+            "width": 7500, "height": 2160, "max_reprojection_error_px": 0,
+            "cameras": [
+                {"id": 0, "width": 3840, "height": 2160, "offset_x": 0, "offset_y": 0},
+                {"id": 1, "width": 3840, "height": 2160, "offset_x": 3660, "offset_y": 0},
+            ],
+        })
+        self.assertEqual(rows[0]["sensor_timestamp_ns"], 0)
+        self.assertEqual(rows[1]["sensor_timestamp_ns"], 40_000_000)
+        self.assertNotIn('"id":11', output.read_text())
 
     def test_noise_is_seeded_and_valid_without_ids(self):
         a, b, c = [self.root / f"noise-{i}.jsonl" for i in range(3)]
@@ -90,8 +106,8 @@ class ReplayTests(unittest.TestCase):
             replays.main()
         files = sorted((self.root / "replays").glob("*noisy*.jsonl"))
         self.assertEqual([f.name for f in files], [
-            "117093-noisy-miss0.05-f0-n3-s10.jsonl",
-            "117093-noisy-miss0.3-f0-n3-s10.jsonl",
+            "117093-noisy-miss0.05-f0-n3-s10-schema-v2.jsonl",
+            "117093-noisy-miss0.3-f0-n3-s10-schema-v2.jsonl",
         ])
         for file, level in zip(files, (0.05, 0.3)):
             rows = self.read_jsonl(file)
@@ -127,7 +143,7 @@ class ReplayTests(unittest.TestCase):
                 replays.main()
         self.assertEqual(sparse.read_text(), "historical")
         gt, oracle, noisy = [self.read_jsonl(self.root / "replays" /
-            f"117093-{variant}-f0-n900-r15hz.jsonl") for variant in ("gt", "oracle", "noisy-miss0.15")]
+            f"117093-{variant}-f0-n900-r15hz{'-schema-v2' if variant != 'gt' else ''}.jsonl") for variant in ("gt", "oracle", "noisy-miss0.15")]
         self.assertEqual(len(gt), 901)
         self.assertEqual([row["pair_id"] for row in gt[1:]],
                          [row["pair_id"] for row in oracle[1:]])
@@ -193,7 +209,7 @@ class ReplayTests(unittest.TestCase):
                 "replays.py", "--match", "117093", "--mode", "rf", "--rate", "15",
                 "--seconds", "60", "--tiles", "2"]):
             replays.main()
-        self.assertEqual(generate.call_args.args[2].name, "117093-rf-tiled2-f0-n900-r15hz.jsonl")
+        self.assertEqual(generate.call_args.args[2].name, "117093-rf-tiled2-f0-n900-r15hz-schema-v2.jsonl")
         self.assertEqual(generate.call_args.kwargs["tiles"], 2)
 
     def test_rf_adapter_filters_coco_classes_and_clips_boxes(self):

@@ -64,8 +64,14 @@ def camera_detections(box, camera, confidence=1.0, category="person"):
 
 
 def header(source, params):
-    return {"schema_version": 1, "cameras": [{"id": i, "width": CAMERA_WIDTH,
-            "height": CAMERA_HEIGHT} for i in range(2)], "source": source, "params": params}
+    return {"schema_version": 2, "cameras": [{"id": i, "width": CAMERA_WIDTH,
+            "height": CAMERA_HEIGHT} for i in range(2)], "source": source, "params": params,
+            "geometry": {"width": VIRTUAL_WIDTH, "height": CAMERA_HEIGHT,
+                         "max_reprojection_error_px": 0,
+                         "cameras": [{"id": i, "width": CAMERA_WIDTH,
+                                      "height": CAMERA_HEIGHT, "offset_x": offset,
+                                      "offset_y": 0}
+                                     for i, offset in enumerate(CAMERA_OFFSETS)]}}
 
 
 def record(frame, source, detections, latency_ns=0):
@@ -283,7 +289,7 @@ def main():
     variant = f"noisy-miss{args.miss_rate:g}" if args.mode == "noisy" else args.mode
     if args.mode == "rf" and args.tiles > 1:
         variant = f"rf-tiled{args.tiles}"
-    output = output_dir / f"{args.match}-{variant}-{window}.jsonl"
+    output = output_dir / f"{args.match}-{variant}-{window}-schema-v2.jsonl"
     if args.mode == "rf":
         generate_rf(media / f"{args.match}.mp4", frames, output, args.weights, tiles=args.tiles)
     else:

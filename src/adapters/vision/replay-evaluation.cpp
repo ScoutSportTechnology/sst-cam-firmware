@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "adapters/vision/replay-detector.hpp"
+#include "adapters/vision/replay-split-geometry.hpp"
 #include "domain/vision/services/director.hpp"
 #include "domain/vision/services/tracker.hpp"
 
@@ -50,8 +51,8 @@ constexpr std::uint64_t kOutputFrameNs = 1'000'000'000 / 30;
 }
 }  // namespace
 
-auto EvaluateReplay(const std::pair<std::filesystem::path, std::filesystem::path>& files,
-                    const ICameraGeometry& geometry) -> ReplayEvaluation {
+auto EvaluateReplayImpl(const std::pair<std::filesystem::path, std::filesystem::path>& files,
+                        const ICameraGeometry& geometry) -> ReplayEvaluation {
     std::ifstream replay_file(files.first);
     std::ifstream truth(files.second);
     if (!replay_file || !truth) {
@@ -119,6 +120,26 @@ auto EvaluateReplay(const std::pair<std::filesystem::path, std::filesystem::path
         throw std::invalid_argument("replay has unmatched pairs");
     }
     return result;
+}
+
+auto EvaluateReplay(const std::pair<std::filesystem::path, std::filesystem::path>& files,
+                    const ICameraGeometry& geometry) -> ReplayEvaluation {
+    return EvaluateReplayImpl(files, geometry);
+}
+
+auto EvaluateReplay(const std::pair<std::filesystem::path, std::filesystem::path>& files)
+    -> ReplayEvaluation {
+    std::ifstream replay_file(files.first);
+    if (!replay_file) {
+        throw std::invalid_argument("cannot open replay");
+    }
+    const ReplayDetector detector(replay_file);
+    const auto metadata = detector.SplitGeometry();
+    if (!metadata.has_value()) {
+        throw std::invalid_argument("evaluation requires v2 replay split metadata");
+    }
+    const ReplaySplitGeometry split(metadata.value());
+    return EvaluateReplayImpl(files, split);
 }
 
 }  // namespace sst::vision

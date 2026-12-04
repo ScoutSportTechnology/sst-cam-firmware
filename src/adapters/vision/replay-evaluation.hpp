@@ -27,5 +27,7 @@ struct ReplayEvaluation {
 [[nodiscard]] auto EvaluateReplay(
     const std::pair<std::filesystem::path, std::filesystem::path>& files,
     const ICameraGeometry& geometry) -> ReplayEvaluation;
+[[nodiscard]] auto EvaluateReplay(
+    const std::pair<std::filesystem::path, std::filesystem::path>& files) -> ReplayEvaluation;
 
 }  // namespace sst::vision

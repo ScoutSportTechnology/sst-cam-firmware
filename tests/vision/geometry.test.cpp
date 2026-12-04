@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include "adapters/vision/replay-split-geometry.hpp"
 #include "adapters/vision/rig-estimate-geometry.hpp"
 #include "domain/vision/services/dedupe.hpp"
 
@@ -8,6 +9,26 @@ namespace {
 
 // Synthetic fixture coordinates and confidences are intentionally literal.
 // NOLINTBEGIN(readability-magic-numbers)
+
+TEST(VisionGeometry, ReplaySplitUsesDeclaredOffsetsWithoutChangingRigEstimate) {
+    ReplaySplitGeometry geometry({7500, 2160, 0, {{{3840, 2160, 0, 0}, {3840, 2160, 3660, 0}}}});
+    const auto left = geometry.ToPanorama(
+        {0, DetectionClass::kPerson, DetectionRole::kPlayer, {3700, 900, 80, 160}, 0.8F});
+    const auto right = geometry.ToPanorama(
+        {1, DetectionClass::kPerson, DetectionRole::kPlayer, {40, 900, 80, 160}, 0.9F});
+    if (!left || !right) {
+        FAIL() << "Both replay observations should project";
+        return;
+    }
+    EXPECT_FLOAT_EQ(left.value().box.x, 3700);
+    EXPECT_FLOAT_EQ(right.value().box.x, 3700);
+    EXPECT_FLOAT_EQ(right.value().box.y, 900);
+    EXPECT_EQ(geometry.MaxReprojectionErrorPx(), 0);
+    EXPECT_FALSE(geometry.ToPanorama(
+        {2, DetectionClass::kPerson, DetectionRole::kPlayer, {40, 900, 80, 160}, 0.9F}));
+    EXPECT_FALSE(geometry.ToPanorama(
+        {1, DetectionClass::kPerson, DetectionRole::kPlayer, {3800, 900, 80, 160}, 0.9F}));
+}
 
 TEST(VisionGeometry, OverlappingViewsMapSameObjectToSamePanoramaBox) {
     RigEstimateGeometry geometry;

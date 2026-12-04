@@ -3,7 +3,6 @@
 #include <nlohmann/json.hpp>
 
 #include "adapters/vision/replay-evaluation.hpp"
-#include "adapters/vision/rig-estimate-geometry.hpp"
 
 int main(int argc, char** argv) {
     if (argc != 3) {
@@ -11,8 +10,7 @@ int main(int argc, char** argv) {
         return 2;
     }
     try {
-        const sst::vision::RigEstimateGeometry geometry;
-        const auto result = sst::vision::EvaluateReplay({argv[1], argv[2]}, geometry);
+        const auto result = sst::vision::EvaluateReplay({argv[1], argv[2]});
         nlohmann::json output = {
             {"frames", result.frames},
             {"output_frames", result.output_frames},
