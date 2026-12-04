@@ -18,6 +18,20 @@ TEST(VisionEvaluation, CountsIdentitySwitchesAndMissedGroundTruth) {
     EXPECT_DOUBLE_EQ(metrics.continuity(), 0.75);
 }
 
+TEST(VisionEvaluation, UnmatchedGroundTruthDoesNotSwitchUntilDifferentIdReturns) {
+    PlayerMetrics metrics;
+    const std::vector<GroundTruthPerson> truth{{7, {100, 100, 40, 90}}};
+    metrics.Observe(truth, {{1, DetectionClass::kPerson, {100, 100, 40, 90}}});
+    metrics.Observe(truth, {});
+    EXPECT_EQ(metrics.id_switches(), 0);
+    metrics.Observe(truth, {{1, DetectionClass::kPerson, {100, 100, 40, 90}}});
+    EXPECT_EQ(metrics.id_switches(), 0);
+    metrics.Observe(truth, {});
+    metrics.Observe(truth, {{2, DetectionClass::kPerson, {100, 100, 40, 90}}});
+    EXPECT_EQ(metrics.id_switches(), 1);
+    EXPECT_EQ(metrics.matched_instances(), 3);
+}
+
 TEST(VisionEvaluation, OverlappingGroundTruthUsesGlobalOneToOneMatchNotTruthOrder) {
     PlayerMetrics metrics;
     metrics.Observe({{7, {0, 0, 100, 100}}, {8, {200, 0, 100, 100}}},
