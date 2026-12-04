@@ -23,6 +23,7 @@ constexpr std::uint64_t kExposureToleranceNs = 2;
 constexpr std::size_t kRequestHistoryLength = 8;
 constexpr float kGainTolerance = 0.02F;
 constexpr float kConvergenceTolerance = 0.05F;
+constexpr std::size_t kMeterWindowFrames = 30;
 constexpr double kNanosecondsPerSecond = 1'000'000'000.0;
 constexpr std::uint64_t kFramePeriodNs = 33'333'333;
 constexpr std::uint64_t kGapThresholdNs = 50'000'000;
@@ -33,7 +34,10 @@ class MeasuredHardware final : public argus::Hardware {
    public:
     MeasuredHardware(std::shared_ptr<argus::Hardware> delegate, std::ostream& output,
                      float target_luma)
-        : delegate_(std::move(delegate)), output_(output), target_luma_(target_luma) {}
+        : delegate_(std::move(delegate)),
+          output_(output),
+          target_luma_(target_luma),
+          meter_(target_luma) {}
     auto Modes(int camera) -> std::vector<std::uint64_t> override {
         return delegate_->Modes(camera);
     }
@@ -133,13 +137,8 @@ class MeasuredHardware final : public argus::Hardware {
     }
     auto CountMeter(const std::array<argus::Sample, 2>& samples) -> void {
         const float combined = (samples[0].luma + samples[1].luma) / 2;
-        if (converged_frame_ == 0 && std::abs(combined - target_luma_) <= kConvergenceTolerance) {
-            converged_frame_ = std::max(frames_[0], frames_[1]);
-            converged_seconds_ =
-                static_cast<double>(std::max(samples[0].timestamp_ns, samples[1].timestamp_ns) -
-                                    first_timestamp_) /
-                kNanosecondsPerSecond;
-        }
+        meter_.Observe({.timestamp_ns = std::max(samples[0].timestamp_ns, samples[1].timestamp_ns),
+                        .luma = combined});
         output_ << "capture_meter sensor_ts="
                 << std::max(samples[0].timestamp_ns, samples[1].timestamp_ns)
                 << " luma=" << combined << " request_ids=" << samples[0].request_id << ','
@@ -190,8 +189,8 @@ class MeasuredHardware final : public argus::Hardware {
     std::array<std::uint64_t, 2> steady_id_gaps_{};
     std::uint64_t first_timestamp_{0};
     std::uint64_t first_steady_timestamp_{0};
-    std::uint64_t converged_frame_{0};
-    double converged_seconds_{0};
+    MeterEvaluator meter_;
+    [[nodiscard]] auto Meter() const -> MeterStats { return meter_.Stats(); }
     [[nodiscard]] auto TargetLuma() const -> float { return target_luma_; }
 
    private:
@@ -245,6 +244,7 @@ auto Report(std::ostream& output, const MeasuredHardware& hardware,
     const auto coverage =
         expected == 0 ? 0.0 : 100.0 * static_cast<double>(captured) / static_cast<double>(expected);
     // `dropped` is inferred from sensor timestamp gaps; it is not an Argus drop counter.
+    const auto meter = hardware.Meter();
     output << "capture_diag ae_target_luma=" << hardware.TargetLuma()
            << " elapsed_s=" << elapsed_seconds
            << " fps0=" << static_cast<double>(hardware.frames_[0]) / elapsed_seconds
@@ -268,8 +268,16 @@ auto Report(std::ostream& output, const MeasuredHardware& hardware,
            << " steady_id_gaps1=" << hardware.steady_id_gaps_[1]
            << " steady_mismatch0=" << hardware.steady_mismatch_[0]
            << " steady_mismatch1=" << hardware.steady_mismatch_[1]
-           << " ae_converged_frames=" << hardware.converged_frame_
-           << " ae_converged_seconds=" << hardware.converged_seconds_
+           << " ae_converged_frames=" << meter.first_in_band_frame
+           << " ae_converged_seconds=" << meter.first_in_band_seconds
+           << " ae_median_stayed=" << (meter.first_in_band_frame != 0 && meter.stayed_in_band)
+           << " ae_median_failures=" << meter.median_failures << " ae_frames_in_band_pct="
+           << (meter.total_frames == 0 ? 0.0
+                                       : 100.0 * static_cast<double>(meter.in_band_frames) /
+                                             static_cast<double>(meter.total_frames))
+           << " ae_longest_excursion_frames=" << meter.longest_excursion_frames
+           << " ae_longest_excursion_ms=" << meter.longest_excursion_ms
+           << " ae_min_sample=" << meter.min_sample << " ae_max_sample=" << meter.max_sample
            << " dropped0=" << hardware.dropped_[0] << " dropped1=" << hardware.dropped_[1]
            << " gaps0=" << hardware.gaps_[0] << " gaps1=" << hardware.gaps_[1]
            << " paired=" << captured << " pair_coverage_pct=" << coverage
@@ -298,6 +306,57 @@ auto Report(std::ostream& output, const MeasuredHardware& hardware,
     output.flush();
 }
 }  // namespace
+
+auto MeterEvaluator::Observe(const argus::Sample& combined_meter) -> void {
+    const float combined_luma = combined_meter.luma;
+    const auto sensor_timestamp_ns = combined_meter.timestamp_ns;
+    if (stats_.total_frames == 0) {
+        first_timestamp_ns_ = sensor_timestamp_ns;
+    }
+    ++stats_.total_frames;
+    stats_.min_sample = std::min(stats_.min_sample, combined_luma);
+    stats_.max_sample = std::max(stats_.max_sample, combined_luma);
+    const bool in_band = std::abs(combined_luma - target_luma_) <= kConvergenceTolerance;
+    stats_.in_band_frames += in_band ? 1 : 0;
+    recent_.push_back(combined_luma);
+    if (recent_.size() > kMeterWindowFrames) {
+        recent_.pop_front();
+    }
+    if (in_band && stats_.first_in_band_frame == 0) {
+        recent_.clear();
+        recent_.push_back(combined_luma);
+        stats_.first_in_band_frame = stats_.total_frames;
+        stats_.first_in_band_seconds =
+            static_cast<double>(sensor_timestamp_ns - first_timestamp_ns_) / kNanosecondsPerSecond;
+    }
+    if (stats_.first_in_band_frame == 0) {
+        return;
+    }
+    if (!in_band) {
+        if (excursion_frames_ == 0) {
+            excursion_start_ns_ = sensor_timestamp_ns;
+        }
+        ++excursion_frames_;
+        if (excursion_frames_ > stats_.longest_excursion_frames) {
+            stats_.longest_excursion_frames = excursion_frames_;
+            stats_.longest_excursion_ms =
+                static_cast<double>(sensor_timestamp_ns - excursion_start_ns_ + kFramePeriodNs) /
+                kNanosecondsPerMillisecond;
+        }
+    } else {
+        excursion_frames_ = 0;
+    }
+    if (recent_.size() == kMeterWindowFrames) {
+        std::array<float, kMeterWindowFrames> sorted{};
+        std::copy(recent_.begin(), recent_.end(), sorted.begin());
+        std::sort(sorted.begin(), sorted.end());
+        const float median = (sorted[14] + sorted[15]) / 2;
+        if (std::abs(median - target_luma_) > kConvergenceTolerance) {
+            stats_.stayed_in_band = false;
+            ++stats_.median_failures;
+        }
+    }
+}
 
 auto RunCaptureDiagnostic(std::shared_ptr<argus::Hardware> hardware,
                           std::chrono::steady_clock::duration duration, std::ostream& output,

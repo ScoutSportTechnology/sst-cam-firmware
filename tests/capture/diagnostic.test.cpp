@@ -13,6 +13,17 @@ namespace sst::capture::test {
 namespace {
 constexpr std::uint64_t kFramePeriodNs = 33'333'333;
 constexpr float kTestLuma = 0.4F;
+constexpr float kMedianTarget = 0.30F;
+constexpr float kIsolatedDip = 0.249F;
+constexpr float kPreEntryLuma = 0.10F;
+constexpr float kSustainedDip = 0.20F;
+constexpr int kShortRunFrames = 90;
+constexpr int kLongRunFrames = 120;
+constexpr int kPreEntryFrames = 20;
+constexpr int kPreEntryRunFrames = 60;
+constexpr int kFirstDipFrame = 40;
+constexpr int kSecondDipFrame = 70;
+constexpr int kDipEndFrame = 85;
 class DiagnosticHardware final : public argus::Hardware {
    public:
     auto Modes(int /*camera*/) -> std::vector<std::uint64_t> override { return {kFramePeriodNs}; }
@@ -114,6 +125,53 @@ TEST(CaptureDiagnosticTest, ScoresCombinedMeterInsteadOfEachCamera) {
     std::ostringstream output;
     ASSERT_EQ(RunCaptureDiagnostic(hardware, std::chrono::milliseconds(30), output, kTarget), 0);
     EXPECT_NE(output.str().find("ae_converged_frames=1"), std::string::npos);
+}
+
+TEST(CaptureDiagnosticTest, IgnoresIsolatedDipsInThirtyFrameMedian) {
+    MeterEvaluator meter(kMedianTarget);
+    for (int frame = 0; frame < kShortRunFrames; ++frame) {
+        meter.Observe({.timestamp_ns = static_cast<std::uint64_t>(frame + 1) * kFramePeriodNs,
+                       .luma = frame == kFirstDipFrame || frame == kSecondDipFrame
+                                   ? kIsolatedDip
+                                   : kMedianTarget});
+    }
+    const auto stats = meter.Stats();
+    EXPECT_TRUE(stats.stayed_in_band);
+    EXPECT_EQ(stats.first_in_band_frame, 1);
+    EXPECT_EQ(stats.median_failures, 0);
+    EXPECT_EQ(stats.in_band_frames, 88);
+    EXPECT_EQ(stats.longest_excursion_frames, 1);
+    EXPECT_NEAR(stats.longest_excursion_ms, 33.333, 0.01);
+    EXPECT_FLOAT_EQ(stats.min_sample, kIsolatedDip);
+    EXPECT_FLOAT_EQ(stats.max_sample, kMedianTarget);
+}
+
+TEST(CaptureDiagnosticTest, ExcludesPreEntryFramesFromStayWindow) {
+    MeterEvaluator meter(kMedianTarget);
+    for (int frame = 0; frame < kPreEntryRunFrames; ++frame) {
+        meter.Observe({.timestamp_ns = static_cast<std::uint64_t>(frame + 1) * kFramePeriodNs,
+                       .luma = frame < kPreEntryFrames ? kPreEntryLuma : kMedianTarget});
+    }
+    const auto stats = meter.Stats();
+    EXPECT_EQ(stats.first_in_band_frame, 21);
+    EXPECT_TRUE(stats.stayed_in_band);
+    EXPECT_EQ(stats.median_failures, 0);
+}
+
+TEST(CaptureDiagnosticTest, RejectsSustainedFortyFiveFrameDip) {
+    MeterEvaluator meter(kMedianTarget);
+    for (int frame = 0; frame < kLongRunFrames; ++frame) {
+        meter.Observe({.timestamp_ns = static_cast<std::uint64_t>(frame + 1) * kFramePeriodNs,
+                       .luma = frame >= kFirstDipFrame && frame < kDipEndFrame ? kSustainedDip
+                                                                               : kMedianTarget});
+    }
+    const auto stats = meter.Stats();
+    EXPECT_FALSE(stats.stayed_in_band);
+    EXPECT_GT(stats.median_failures, 0);
+    EXPECT_EQ(stats.longest_excursion_frames, 45);
+    EXPECT_NEAR(stats.longest_excursion_ms, 1500, 1);
+    EXPECT_FLOAT_EQ(stats.min_sample, kSustainedDip);
+    EXPECT_FLOAT_EQ(stats.max_sample, kMedianTarget);
 }
 
 TEST(CaptureDiagnosticTest, ReportsTrailingUnpairedFrameWithoutFailingPairCoverage) {
