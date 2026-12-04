@@ -63,15 +63,12 @@ class AblationTests(unittest.TestCase):
         self.assertEqual(seam_ablation.location(event), "seam")
         event["current_gt_x"] = 3840
         self.assertEqual(seam_ablation.location(event), "seam")
-        self.assertEqual(seam_ablation.cause(event, []), "unknown/mixed")
 
     def test_birth_history_does_not_infer_seam_location_of_later_switch(self):
         event = {"current_gt_x": 4100, "previous_gt_x": 4000,
                  "previous_track_id": 1, "track_id": 2, "pair_id": 7,
                  "gt_id": 7, "previous_pair_id": 6}
-        history = [{"pair_id": 5, "tracks": [{"id": 2, "box": {"x": 3700, "w": 30}}]}]
         self.assertEqual(seam_ablation.location(event), "elsewhere")
-        self.assertEqual(seam_ablation.cause(event, history), "unknown/mixed")
 
 
 if __name__ == "__main__":

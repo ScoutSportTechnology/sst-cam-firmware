@@ -8,8 +8,27 @@ import tempfile
 import unittest
 
 
-@unittest.skipUnless(os.environ.get("SST_VISION_AUDIT_BIN"), "set SST_VISION_AUDIT_BIN in container")
+@unittest.skipUnless(os.environ.get("SST_VISION_AUDIT_BIN") and
+                     os.environ.get("SST_VISION_EVALUATE_BIN"),
+                     "set SST_VISION_AUDIT_BIN and SST_VISION_EVALUATE_BIN in container")
 class AuditTests(unittest.TestCase):
+    def test_rejects_missing_replay_pair_before_producing_metrics(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            replay, truth, out = (root / name for name in ("replay.jsonl", "truth.jsonl", "out.json"))
+            replay.write_text(json.dumps({"schema_version": 1, "source": "oracle",
+                "params": {}, "cameras": [{"id": i, "width": 3840, "height": 2160}
+                for i in range(2)]}) + "\n")
+            truth.write_text(json.dumps({"schema_version": 1, "frame_width": 4096,
+                                         "frame_height": 1080}) + "\n" +
+                             json.dumps({"pair_id": 0, "sensor_timestamp_ns": 0,
+                                         "persons": []}) + "\n")
+            failed = subprocess.run(["qemu-aarch64-static", "-L", "/l4t/targetfs",
+                os.environ["SST_VISION_AUDIT_BIN"], str(replay), str(truth), "split", str(out)],
+                capture_output=True, text=True)
+            self.assertNotEqual(failed.returncode, 0)
+            self.assertFalse(out.exists())
+
     def test_reconciles_switches_and_visibility(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -45,6 +64,12 @@ class AuditTests(unittest.TestCase):
             self.assertEqual(sum(result["cause_counts"].values()), result["full"]["id_switches"])
             self.assertEqual(len(result["events"]), result["full"]["id_switches"])
             self.assertEqual(result["full"]["matched_instances"], 6)
+            canonical = subprocess.run(["qemu-aarch64-static", "-L", "/l4t/targetfs",
+                os.environ["SST_VISION_EVALUATE_BIN"], str(replay), str(truth)],
+                check=True, capture_output=True, text=True)
+            metrics = json.loads(canonical.stdout)
+            self.assertEqual(result["full"]["id_switches"], metrics["id_switches"])
+            self.assertEqual(result["full"]["matched_instances"], metrics["matched_instances"])
 
 
 if __name__ == "__main__":

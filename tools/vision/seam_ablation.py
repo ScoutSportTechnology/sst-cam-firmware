@@ -51,10 +51,6 @@ def location(event):
     return "seam" if 3660 <= event["current_gt_x"] <= 3840 else "elsewhere"
 
 
-def cause(event, history):
-    # Box-level observations cannot prove which internal association decision made an ID switch.
-    return "unknown/mixed"
-
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
