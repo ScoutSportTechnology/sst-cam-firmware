@@ -9,6 +9,10 @@ Guidance for coding agents (any harness) working in this repository.
   saved under an `archive/<name>` tag. If unsure, ask.
 - Keep raw test logs out of development; summaries and reports go to docs/.
 
+## Branch backup (every job)
+- Work on the job's own branch. After every milestone, commit locally **and push that branch to origin**, whether or not a PR exists.
+- A PR is only the merge request; the pushed branch is the backup. Never leave completed work only in a local worktree.
+
 ## Project
 
 SST Cam firmware — C++20 embedded runtime for NVIDIA Jetson Orin Nano (JetPack 7.2 / L4T r39.2 / Ubuntu 24.04). Dual IMX477 cameras, GStreamer pipeline, AI sports tracking. `_old/` contains deprecated Python prototypes; ignore it.
