@@ -1,3 +1,4 @@
+#include <dlfcn.h>
 #include <spdlog/spdlog.h>
 
 #include <atomic>
@@ -51,6 +52,7 @@
 #include "adapters/storage/opencv/opencv-thumbnail-writer.hpp"
 #include "adapters/streaming/gst_rtmp/gst-rtmp-streamer.hpp"
 #include "adapters/streaming/gst_rtsp/gst-rtsp-app-stream-server.hpp"
+#include "adapters/vision/tensorrt-loader.hpp"
 #include "app/capture/services/capture-diagnostic.hpp"
 #include "app/config/services/config_loader/config-loader.hpp"
 #include "app/control/cli.hpp"
@@ -85,6 +87,7 @@
 #include "app/session/services/session_manager/session-manager.hpp"
 #include "app/storage/services/recording_service/recording-service.hpp"
 #include "app/streaming/services/streaming_service/streaming-service.hpp"
+#include "app/vision/services/detector-diagnostic.hpp"
 #include "domain/capture/models/camera-config.hpp"
 #include "domain/clock_sync/clock_sync_monitor.hpp"
 #include "domain/control/utils/advertised-name.hpp"
@@ -699,7 +702,43 @@ auto main(int argc, char* argv[]) -> int {
         return cli_result.exit_code;
     }
 
-    // The operator-only diagnostic must not initialize the normal GStreamer/control plane.
+    // Operator-only diagnostics must not initialize the normal GStreamer/control plane.
+    if (cli_result.action == sst::control::CliAction::kDetectorStill) {
+        try {
+            const auto library_path =
+                std::filesystem::read_symlink("/proc/self/exe").parent_path() /
+                "libsst_detector_still.so";
+            void* library = dlopen(library_path.c_str(), RTLD_NOW | RTLD_LOCAL);
+            if (library == nullptr) {
+                throw std::runtime_error(std::string("detector still adapter unavailable: ") +
+                                         dlerror());
+            }
+            auto run = reinterpret_cast<int (*)(const char*, const char*, std::ostream*)>(
+                dlsym(library, "RunTensorRtStill"));
+            if (run == nullptr) {
+                dlclose(library);
+                throw std::runtime_error("detector still entry point unavailable");
+            }
+            const int status = run(std::getenv("SST_DETECTOR_ENGINE"),
+                                   cli_result.detector_still.c_str(), &std::cout);
+            dlclose(library);
+            return status;
+        } catch (const std::exception& e) {
+            spdlog::critical("detector still failed: {}", e.what());
+            return 1;
+        }
+    }
+    if (cli_result.action == sst::control::CliAction::kDetectorDiagnostic) {
+        try {
+            auto detector = sst::vision::LoadTensorRtDetector(std::getenv("SST_DETECTOR_ENGINE"));
+            return sst::vision::RunDetectorDiagnostic(
+                sst::capture::argus::MakeArgusHardware(), *detector,
+                std::chrono::seconds(cli_result.diagnostic_seconds), std::cout);
+        } catch (const std::exception& e) {
+            spdlog::critical("detector diagnostic failed: {}", e.what());
+            return 1;
+        }
+    }
     if (cli_result.action == sst::control::CliAction::kCaptureDiagnostic) {
         try {
             const auto kDiagnosticDuration = std::chrono::seconds(cli_result.diagnostic_seconds);

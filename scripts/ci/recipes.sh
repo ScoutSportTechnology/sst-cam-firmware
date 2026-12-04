@@ -140,6 +140,8 @@ test)
   setup_ccache
   run_cmake_preset test
   cmake --build --preset test -j "$(nproc)"
+  bash scripts/ci/test-detector-module.sh build/test/bin/libsst_tensorrt_detector.so
+  bash scripts/ci/test-detector-module.sh build/test/bin/libsst_detector_still.so
   test_filter="${2:-}"
   if [ -n "$test_filter" ]; then
     SST_TEST_FILTER="$test_filter" QEMU_LD_PREFIX=/l4t/targetfs ctest --preset test -j "$(nproc)" -LE hardware --output-on-failure

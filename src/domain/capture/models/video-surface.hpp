@@ -22,6 +22,11 @@ struct VideoSurface {
     FrameGeometry geometry{};
     sst::common::PixelFormat format{sst::common::PixelFormat::NV12};
     std::size_t bytes{0};
+    // Borrowed CUDA pitched NV12 planes, valid only while owner lives.
+    void* luma{nullptr};
+    void* chroma{nullptr};
+    int luma_pitch{0};
+    int chroma_pitch{0};
 
     auto WaitForProducer() const -> void {
         if (producer_fence.valid()) {

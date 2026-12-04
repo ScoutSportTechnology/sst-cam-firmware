@@ -192,7 +192,11 @@ auto DirectCapture::Poll(int camera) -> void {
         .raw_pts = std::chrono::nanoseconds(sample->timestamp_ns),
         .clock_epoch = clock_epoch_[camera],
         .geometry = {kSensorWidth, kSensorHeight},
-        .bytes = kSurfaceBytes};
+        .bytes = kSurfaceBytes,
+        .luma = sample->luma_plane,
+        .chroma = sample->chroma_plane,
+        .luma_pitch = sample->luma_pitch,
+        .chroma_pitch = sample->chroma_pitch};
     auto pair = sync_.Push(static_cast<std::uint16_t>(camera), std::move(surface));
     if (pair.has_value()) {
         ring_.Push(std::move(pair.value()));
