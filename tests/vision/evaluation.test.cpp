@@ -50,20 +50,20 @@ TEST(VisionEvaluation, EmptyGroundTruthHasNoSwitchRateDenominator) {
     EXPECT_FALSE(metrics.has_gt_tracks());
 }
 
-TEST(VisionEvaluation, CountsOutputTicksClampedAtEitherCropBoundary) {
+TEST(VisionEvaluation, CountsHorizontalPanEdgeOnly) {
     PoseMetrics metrics;
     metrics.Observe({3750, 1080, 3200}, 0);
     metrics.Observe({1920, 1080, 3840}, 33'333'333);  // left
-    metrics.Observe({3750, 1080, 3200}, 66'666'666);
+    metrics.Observe({3750, 1080, 3840}, 66'666'666);  // vertical edges only
     metrics.Observe({5580, 1080, 3840}, 99'999'999);  // right
     metrics.Observe({3750, 1080, 3200}, 133'333'332);
-    metrics.Observe({3750, 900, 3200}, 166'666'665);      // top
-    metrics.Observe({3750, 1260, 3200}, 199'999'998);     // bottom
+    metrics.Observe({3750, 900, 3200}, 166'666'665);      // top only
+    metrics.Observe({3750, 1260, 3200}, 199'999'998);     // bottom only
     metrics.Observe({1920.1F, 1080, 3200}, 233'333'331);  // inside both boundaries
     metrics.Observe({1920, 1080, 3840}, 233'333'331);     // duplicate timestamp is not a tick
     EXPECT_EQ(metrics.output_ticks(), 8);
-    EXPECT_EQ(metrics.edge_ticks(), 4);
-    EXPECT_DOUBLE_EQ(metrics.time_at_edge_percent(), 50.0);
+    EXPECT_EQ(metrics.edge_ticks(), 2);
+    EXPECT_DOUBLE_EQ(metrics.time_at_edge_percent(), 25.0);
 }
 
 TEST(VisionEvaluation, EmptyPoseHasNoEdgeTimeDenominator) {

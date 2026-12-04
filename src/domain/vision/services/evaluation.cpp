@@ -10,8 +10,6 @@ namespace {
 constexpr double kMatchIntersectionOverUnion = 0.5;
 constexpr double kNsPerSecond = 1'000'000'000.0;
 constexpr double kPanoramaWidth = 7500.0;
-constexpr float kPanoramaHeight = 2160.0F;
-constexpr float kOutputAspectRatio = 1080.0F / 1920.0F;
 
 [[nodiscard]] auto IntersectionOverUnion(const DetectionBox& left,
                                          const DetectionBox& right) -> double {
@@ -159,9 +157,7 @@ auto PoseMetrics::Observe(VirtualCameraPose pose, std::uint64_t timestamp_ns) ->
     }
     ++output_ticks_;
     const float half_width = pose.crop_width * 0.5F;
-    const float half_height = half_width * kOutputAspectRatio;
-    if (pose.center_x <= half_width || pose.center_x >= kPanoramaWidth - half_width ||
-        pose.center_y <= half_height || pose.center_y >= kPanoramaHeight - half_height) {
+    if (pose.center_x <= half_width || pose.center_x >= kPanoramaWidth - half_width) {
         ++edge_ticks_;
     }
     if (previous_ && previous_ns_) {
