@@ -27,7 +27,8 @@ auto DetectorRunner::Offer(std::uint64_t pair_id, const sst::pipeline::FramePair
     if (!deployment_gate_) {
         return;
     }
-    constexpr auto kInterval = std::chrono::nanoseconds(66'666'666);
+    // Allow capture timestamp jitter while still selecting every other 30 fps pair.
+    constexpr auto kInterval = std::chrono::milliseconds(60);
     std::lock_guard lock(mutex_);
     if (busy_ || pending_ || stopping_ || (last_submission_ && pair.pts <= *last_submission_) ||
         (last_submission_ && pair.pts - *last_submission_ < kInterval)) {

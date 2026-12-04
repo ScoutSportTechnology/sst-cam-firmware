@@ -6,6 +6,7 @@
 #include <condition_variable>
 #include <cstdint>
 #include <mutex>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -43,6 +44,37 @@ TEST(DetectorRunner, SamplesEveryOtherThirtyFpsPairAtFifteenHertz) {
     EXPECT_EQ(detector.ids.front(), 0);
     EXPECT_LE(detector.ids.size(), 15);
     EXPECT_GE(runner.Skipped(), 15);
+}
+
+TEST(DetectorRunner, ThirtyFpsWithTwentyThreeMsWorkerProducesFifteenResults) {
+    class TimedDetector final : public CountingDetector {
+       public:
+        auto Submit(std::uint64_t pair_id, const sst::pipeline::FramePair& pair) -> bool override {
+            constexpr auto kWorkerLatency = std::chrono::milliseconds(23);
+            std::this_thread::sleep_for(kWorkerLatency);
+            return CountingDetector::Submit(pair_id, pair);
+        }
+    } detector;
+    constexpr std::uint64_t kFrameCount = 90;
+    constexpr auto kInterval = std::chrono::nanoseconds(33'333'333);
+    constexpr auto kCadence = std::chrono::milliseconds(33);
+    sst::vision::DetectorRunner runner(detector, true);
+    auto due = std::chrono::steady_clock::now();
+    for (std::uint64_t i = 0; i < kFrameCount; ++i) {
+        sst::pipeline::FramePair pair;
+        // The actual capture PTS jitters around 30 Hz; even two-frame gaps often fall
+        // a little short of exactly 66,666,666 ns.
+        pair.pts = i * kInterval - (i / 2) * std::chrono::microseconds(2);
+        runner.Offer(i, pair);
+        due += kCadence;
+        std::this_thread::sleep_until(due);
+    }
+    std::unique_lock lock(detector.mutex);
+    ASSERT_TRUE(detector.changed.wait_for(lock, std::chrono::seconds(2),
+                                          [&] { return detector.ids.size() >= 43; }));
+    EXPECT_GE(detector.ids.size(), 43);
+    EXPECT_LE(detector.ids.size(), 47);
+    EXPECT_LE(runner.Skipped(), 47);
 }
 
 TEST(DetectorRunner, GateOffNeverSubmitsOrRetainsPair) {
