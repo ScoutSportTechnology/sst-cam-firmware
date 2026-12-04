@@ -15,6 +15,7 @@ enum class CliAction : std::uint8_t {
     kPrintHelp,
     kCaptureDiagnostic,
     kDetectorDiagnostic,
+    kDetectorStill,
     kError,
 };
 
@@ -27,6 +28,7 @@ struct CliResult {
     std::string error;   // For error messages
     int exit_code = 0;
     int diagnostic_seconds = kDefaultDiagnosticSeconds;
+    std::string detector_still;
     float diagnostic_target = sst::capture::argus::kDefaultTargetLuma;
 };
 

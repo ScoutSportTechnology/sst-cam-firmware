@@ -1,3 +1,4 @@
+#include <dlfcn.h>
 #include <spdlog/spdlog.h>
 
 #include <atomic>
@@ -702,6 +703,31 @@ auto main(int argc, char* argv[]) -> int {
     }
 
     // Operator-only diagnostics must not initialize the normal GStreamer/control plane.
+    if (cli_result.action == sst::control::CliAction::kDetectorStill) {
+        try {
+            const auto library_path =
+                std::filesystem::read_symlink("/proc/self/exe").parent_path() /
+                "libsst_detector_still.so";
+            void* library = dlopen(library_path.c_str(), RTLD_NOW | RTLD_LOCAL);
+            if (library == nullptr) {
+                throw std::runtime_error(std::string("detector still adapter unavailable: ") +
+                                         dlerror());
+            }
+            auto run = reinterpret_cast<int (*)(const char*, const char*, std::ostream*)>(
+                dlsym(library, "RunTensorRtStill"));
+            if (run == nullptr) {
+                dlclose(library);
+                throw std::runtime_error("detector still entry point unavailable");
+            }
+            const int status = run(std::getenv("SST_DETECTOR_ENGINE"),
+                                   cli_result.detector_still.c_str(), &std::cout);
+            dlclose(library);
+            return status;
+        } catch (const std::exception& e) {
+            spdlog::critical("detector still failed: {}", e.what());
+            return 1;
+        }
+    }
     if (cli_result.action == sst::control::CliAction::kDetectorDiagnostic) {
         try {
             auto detector = sst::vision::LoadTensorRtDetector(std::getenv("SST_DETECTOR_ENGINE"));

@@ -18,6 +18,7 @@ Options:
   --version             Print version information and exit
   --capture-diagnostic  Run isolated Argus check (gate SST_ENABLE_ARGUS_DIAGNOSTIC=1; optional SST_ARGUS_DIAGNOSTIC_START=dark|bright, SST_ARGUS_DIAGNOSTIC_SECONDS=1..600, SST_ARGUS_DIAGNOSTIC_TARGET=0.30 test-only)
   --detector-diagnostic Run gated 4K30 + TensorRT detector (SST_ENABLE_VISION_DETECTOR=1, SST_DETECTOR_ENGINE=path, SST_DETECTOR_SECONDS=1..600)
+  --detector-still     Run gated TensorRT on SST_DETECTOR_STILL=/absolute/image.png (no cameras)
   -h, --help            Print this help message and exit
 
 Without options, starts the firmware (normal systemd behavior).
@@ -87,6 +88,48 @@ auto ParseDetectorDiagnostic(CliResult& result) -> CliResult {
     return result;
 }
 
+auto ParseCaptureDiagnostic(CliResult& result) -> CliResult {
+    const char* gate = std::getenv("SST_ENABLE_ARGUS_DIAGNOSTIC");
+    if (gate == nullptr || std::string(gate) != "1") {
+        result.action = CliAction::kError;
+        result.error =
+            "sst_cam_firmware: capture diagnostic disabled (set "
+            "SST_ENABLE_ARGUS_DIAGNOSTIC=1)\n";
+        result.exit_code = 2;
+        return result;
+    }
+    const char* start = std::getenv("SST_ARGUS_DIAGNOSTIC_START");
+    if (start != nullptr && std::string(start) != "dark" && std::string(start) != "bright") {
+        result.action = CliAction::kError;
+        result.error = "sst_cam_firmware: invalid diagnostic start (dark or bright)\n";
+        result.exit_code = 2;
+        return result;
+    }
+    if (!ParseDiagnosticSeconds(result) || !ParseDiagnosticTarget(result)) {
+        return result;
+    }
+    result.action = CliAction::kCaptureDiagnostic;
+    return result;
+}
+
+auto ParseDetectorStill(CliResult& result) -> CliResult {
+    result = ParseDetectorDiagnostic(result);
+    if (result.action == CliAction::kError) {
+        return result;
+    }
+    const char* still = std::getenv("SST_DETECTOR_STILL");
+    if (still == nullptr || still[0] != '/') {
+        result.action = CliAction::kError;
+        result.error =
+            "sst_cam_firmware: detector still requires SST_DETECTOR_STILL=/absolute/path\n";
+        result.exit_code = 2;
+        return result;
+    }
+    result.detector_still = still;
+    result.action = CliAction::kDetectorStill;
+    return result;
+}
+
 }  // namespace
 
 auto ParseArgs(int argc, char** argv, const std::string& version,
@@ -101,32 +144,16 @@ auto ParseArgs(int argc, char** argv, const std::string& version,
     if (argc == 2 && std::string(argv[1]) == "--detector-diagnostic") {
         return ParseDetectorDiagnostic(result);
     }
+    if (argc == 2 && std::string(argv[1]) == "--detector-still") {
+        return ParseDetectorStill(result);
+    }
     if (argc == 2 && std::string(argv[1]) == "--capture-diagnostic") {
-        const char* gate = std::getenv("SST_ENABLE_ARGUS_DIAGNOSTIC");
-        if (gate == nullptr || std::string(gate) != "1") {
-            result.action = CliAction::kError;
-            result.error =
-                "sst_cam_firmware: capture diagnostic disabled (set "
-                "SST_ENABLE_ARGUS_DIAGNOSTIC=1)\n";
-            result.exit_code = 2;
-            return result;
-        }
-        const char* start = std::getenv("SST_ARGUS_DIAGNOSTIC_START");
-        if (start != nullptr && std::string(start) != "dark" && std::string(start) != "bright") {
-            result.action = CliAction::kError;
-            result.error = "sst_cam_firmware: invalid diagnostic start (dark or bright)\n";
-            result.exit_code = 2;
-            return result;
-        }
-        if (!ParseDiagnosticSeconds(result) || !ParseDiagnosticTarget(result)) {
-            return result;
-        }
-        result.action = CliAction::kCaptureDiagnostic;
-        return result;
+        return ParseCaptureDiagnostic(result);
     }
     for (int i = 1; i < argc; ++i) {
         if (argc > 2 && (std::string(argv[i]) == "--capture-diagnostic" ||
-                         std::string(argv[i]) == "--detector-diagnostic")) {
+                         std::string(argv[i]) == "--detector-diagnostic" ||
+                         std::string(argv[i]) == "--detector-still")) {
             result.action = CliAction::kError;
             result.error = "sst_cam_firmware: diagnostics must be used alone\n";
             result.exit_code = 2;

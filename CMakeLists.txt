@@ -218,6 +218,7 @@ file(GLOB_RECURSE CORE_SOURCES CONFIGURE_DEPENDS
 list(FILTER CORE_SOURCES EXCLUDE REGEX ".*/main\\.cpp$")
 list(FILTER CORE_SOURCES EXCLUDE REGEX ".*/capture/frame/argus/argus-hardware\\.cpp$")
 list(FILTER CORE_SOURCES EXCLUDE REGEX ".*/adapters/vision/tensorrt-detector\\.cpp$")
+list(FILTER CORE_SOURCES EXCLUDE REGEX ".*/app/vision/services/detector-still\\.cpp$")
 
 add_library(sst_cam_firmware_internal_libs STATIC ${CORE_SOURCES})
 
@@ -262,11 +263,23 @@ target_include_directories(sst_tensorrt_detector SYSTEM PRIVATE ${SST_CUDA_INCLU
 target_link_options(sst_tensorrt_detector PRIVATE "-Wl,--no-undefined")
 target_link_libraries(sst_tensorrt_detector PRIVATE sst_cam_firmware_external_libs
     ${SST_CUDA_LIBRARY} ${SST_CUDART_LIBRARY} ${SST_NVRTC_LIBRARY} ${SST_TENSORRT_LIBRARY})
+
+add_library(sst_detector_still SHARED
+    src/app/vision/services/detector-still.cpp
+    src/adapters/vision/tensorrt-detector.cpp
+    src/adapters/vision/rf-detr-decode.cpp)
+set_target_properties(sst_detector_still PROPERTIES LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+target_include_directories(sst_detector_still PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_include_directories(sst_detector_still SYSTEM PRIVATE ${SST_CUDA_INCLUDE})
+target_link_libraries(sst_detector_still PRIVATE sst_cam_firmware_external_libs
+    ${SST_CUDA_LIBRARY} ${SST_CUDART_LIBRARY} ${SST_NVRTC_LIBRARY} ${SST_TENSORRT_LIBRARY})
+target_link_options(sst_detector_still PRIVATE "-Wl,--no-undefined")
 # The CUDA SDK's AArch64 atomics are supplied by static libgcc; a dlopen module
 # cannot rely on executable-linked libgcc.a to provide them at load time.
 execute_process(COMMAND ${CMAKE_CXX_COMPILER} -print-file-name=libgcc.a
     OUTPUT_VARIABLE SST_CROSS_LIBGCC OUTPUT_STRIP_TRAILING_WHITESPACE)
 target_link_libraries(sst_tensorrt_detector PRIVATE "-Wl,--whole-archive" "${SST_CROSS_LIBGCC}" "-Wl,--no-whole-archive")
+target_link_libraries(sst_detector_still PRIVATE "-Wl,--whole-archive" "${SST_CROSS_LIBGCC}" "-Wl,--no-whole-archive")
 
 # Firmware build version, stamped from the release tag or `git describe` at
 # configure time. This is reported over the wire in DeviceInfoResponse.
