@@ -259,6 +259,11 @@ target_include_directories(sst_tensorrt_detector PRIVATE ${CMAKE_CURRENT_SOURCE_
 target_include_directories(sst_tensorrt_detector SYSTEM PRIVATE ${SST_CUDA_INCLUDE})
 target_link_libraries(sst_tensorrt_detector PRIVATE sst_cam_firmware_external_libs
     ${SST_CUDA_LIBRARY} ${SST_CUDART_LIBRARY} ${SST_NVRTC_LIBRARY} ${SST_TENSORRT_LIBRARY})
+# The CUDA SDK's AArch64 atomics are supplied by static libgcc; a dlopen module
+# cannot rely on executable-linked libgcc.a to provide them at load time.
+execute_process(COMMAND ${CMAKE_CXX_COMPILER} -print-file-name=libgcc.a
+    OUTPUT_VARIABLE SST_CROSS_LIBGCC OUTPUT_STRIP_TRAILING_WHITESPACE)
+target_link_libraries(sst_tensorrt_detector PRIVATE "-Wl,--whole-archive" "${SST_CROSS_LIBGCC}" "-Wl,--no-whole-archive")
 
 # Firmware build version, stamped from the release tag or `git describe` at
 # configure time. This is reported over the wire in DeviceInfoResponse.
