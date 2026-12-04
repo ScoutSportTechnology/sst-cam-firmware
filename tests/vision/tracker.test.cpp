@@ -297,6 +297,96 @@ TEST(VisionTracker, FirstBatchCloseSeamPeopleWithoutIdentityEvidenceRemainDistin
     EXPECT_NE(first.persons[0].id, first.persons[1].id);
 }
 
+TEST(VisionTracker, RepeatedExactSeamViewsWithoutIdentityEvidenceRemainDistinct) {
+    RigEstimateGeometry geometry;
+    Tracker tracker(geometry);
+    const auto pair = [](std::uint64_t pair_id, std::uint64_t time) {
+        return DetectionSet{
+            pair_id,
+            time,
+            "oracle",
+            0,
+            {{0, DetectionClass::kPerson, DetectionRole::kPlayer, {3720, 900, 60, 140}, 0.9F},
+             {1, DetectionClass::kPerson, DetectionRole::kPlayer, {60, 900, 60, 140}, 0.9F}}};
+    };
+    const auto first = tracker.Update(pair(1, 1'000'000'000));
+    ASSERT_EQ(first.persons.size(), 2);
+    const auto second = tracker.Update(pair(2, 1'066'666'667));
+    ASSERT_EQ(second.persons.size(), 2);
+    EXPECT_EQ(second.persons[0].id, first.persons[0].id);
+    EXPECT_EQ(second.persons[1].id, first.persons[1].id);
+}
+
+TEST(VisionTracker, CompetingCrossCameraCandidatesRemainDistinct) {
+    RigEstimateGeometry geometry;
+    Tracker tracker(geometry);
+    const auto first = tracker.Update(
+        {1,
+         1'000'000'000,
+         "oracle",
+         0,
+         {{0, DetectionClass::kPerson, DetectionRole::kPlayer, {3730, 900, 80, 160}, 0.9F},
+          {0, DetectionClass::kPerson, DetectionRole::kPlayer, {3760, 900, 80, 160}, 0.9F},
+          {1, DetectionClass::kPerson, DetectionRole::kPlayer, {85, 900, 80, 160}, 0.9F}}});
+    ASSERT_EQ(first.persons.size(), 3);
+    const auto second = tracker.Update(
+        {2,
+         1'066'666'667,
+         "oracle",
+         0,
+         {{1, DetectionClass::kPerson, DetectionRole::kPlayer, {85, 900, 80, 160}, 0.9F},
+          {0, DetectionClass::kPerson, DetectionRole::kPlayer, {3760, 900, 80, 160}, 0.9F},
+          {0, DetectionClass::kPerson, DetectionRole::kPlayer, {3730, 900, 80, 160}, 0.9F}}});
+    ASSERT_EQ(second.persons.size(), 3);
+    for (std::size_t index = 0; index < 3; ++index) {
+        EXPECT_EQ(second.persons[index].id, first.persons[index].id);
+    }
+}
+
+TEST(VisionTracker, RepeatedCloseSeamPlayersRemainDistinct) {
+    RigEstimateGeometry geometry;
+    Tracker tracker(geometry);
+    for (std::uint64_t id = 1; id <= 4; ++id) {
+        const auto tracks = tracker.Update(
+            {id,
+             1'000'000'000 + (id - 1) * 66'666'667,
+             "oracle",
+             0,
+             {{0, DetectionClass::kPerson, DetectionRole::kPlayer, {3750, 900, 80, 160}, 0.9F},
+              {1, DetectionClass::kPerson, DetectionRole::kPlayer, {96, 900, 80, 160}, 0.9F}}});
+        ASSERT_EQ(tracks.persons.size(), 2);
+    }
+}
+
+TEST(VisionTracker, ExactSeamPersonAbstentionDoesNotAlterBall) {
+    RigEstimateGeometry geometry;
+    Tracker tracker(geometry);
+    const auto update = [&](std::uint64_t pair_id, std::uint64_t time, float ball_x) {
+        return tracker.Update(
+            {pair_id,
+             time,
+             "oracle",
+             0,
+             {{0, DetectionClass::kPerson, DetectionRole::kPlayer, {3720, 900, 60, 140}, 0.9F},
+              {1, DetectionClass::kPerson, DetectionRole::kPlayer, {60, 900, 60, 140}, 0.9F},
+              {0, DetectionClass::kBall, DetectionRole::kUnknown, {ball_x, 1000, 20, 20}, 0.9F}}});
+    };
+    const auto first = update(1, 1'000'000'000, 1000);
+    if (!first.ball) {
+        FAIL() << "Initial ball track missing";
+        return;
+    }
+    const auto second = update(2, 1'066'666'667, 1005);
+    if (!second.ball) {
+        FAIL() << "Ball track lost during seam observation";
+        return;
+    }
+    ASSERT_EQ(second.persons.size(), 2);
+    EXPECT_EQ(second.ball->id, first.ball->id);
+    EXPECT_NEAR(second.ball->box.x, 1005, 1);
+    EXPECT_FLOAT_EQ(second.ball->confidence, 0.9F);
+}
+
 TEST(VisionTracker, JitteredSeamPairKeepsOneIdentityAcrossSingleMiss) {
     RigEstimateGeometry geometry;
     Tracker tracker(geometry);
