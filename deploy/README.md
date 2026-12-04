@@ -1,6 +1,6 @@
 # Deploying sst-cam-firmware to a Jetson
 
-Each GitHub Release carries **one** asset — the cross-built binary
+Each GitHub Release carries the cross-built binary
 `sst_cam_firmware-<tag>-aarch64` (JetPack 7.2 / L4T r39.2). The installer
 (`deploy/install.sh`) lives only here in the repo — the single source of truth —
 and is run straight from the repo at the tag you're installing (the exact command
@@ -27,9 +27,11 @@ just deploy-firmware jetson.local --no-camera     # extra install.sh flags pass 
 Or by hand:
 
 ```bash
-just build                                           # binary → dist/sst_cam_firmware-aarch64
-scp dist/sst_cam_firmware-aarch64 deploy/install.sh user@jetson:/tmp/
+just build  # binary + diagnostic library → dist/
+scp dist/sst_cam_firmware-aarch64 dist/libsst_argus_hardware.so deploy/install.sh user@jetson:/tmp/
 ssh -t user@jetson "sudo bash /tmp/install.sh --binary /tmp/sst_cam_firmware-aarch64"
+# Diagnostic-only: install the local library beside the binary after verifying the device build.
+ssh user@jetson "sudo install -m 755 /tmp/libsst_argus_hardware.so /opt/sst-cam/bin/libsst_argus_hardware.so"
 ```
 
 `--binary <path>` skips the GitHub release resolve/download entirely and feeds the
@@ -38,6 +40,28 @@ accidental x86_64 host build is rejected), the JetPack-platform guard, the atomi
 swap with backup, and rollback-on-failure. `--version` is ignored; `--sha256`, if
 given, is checked against the local file. Requires `ssh`/`scp` on the host and
 key-based access to the device.
+
+The normal systemd service remains GStreamer-backed and never opens the local Argus
+library. The release/installer sidecar digest integration is a separate follow-up.
+For an operator-only 10-minute dual-camera diagnostic, stop the service
+(to release both sensors) and run the following manually:
+
+```bash
+SST_ENABLE_ARGUS_DIAGNOSTIC=1 /opt/sst-cam/bin/sst_cam_firmware --capture-diagnostic
+```
+
+For a short convergence start, add `SST_ARGUS_DIAGNOSTIC_START=dark` (1 ms,
+minimum gains) or `bright` (8.333 ms, maximum gains), and
+`SST_ARGUS_DIAGNOSTIC_SECONDS=30`. The duration defaults to 600 seconds and is
+bounded to 1–600; the diagnostic gate is still required. For the lit workshop
+AE test only, `SST_ARGUS_DIAGNOSTIC_TARGET=0.30` selects a 0.30 luma target;
+without this explicit override, production and diagnostic capture use 0.45.
+The 0.45 production target still needs a separate daylight check.
+
+The command prints per-camera fps, inferred sensor-timestamp drops/gaps,
+paired count, ring drops/depth, skew p99,
+MemAvailable (KiB), and requested controls versus applied sensor metadata.
+It exits nonzero if no pairs were captured. Restart the service afterwards.
 
 ---
 
