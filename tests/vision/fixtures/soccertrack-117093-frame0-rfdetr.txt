@@ -1,0 +1,5 @@
+# SoccerTrack v2 frame 0 (117093.mp4), RF-DETR Small ONNX CPU; normalized cxcywh and raw logits.
+# Source: /root/setup/vision-p2-tracker/media/117093.mp4 (CC BY 4.0); tensors recorded under /root/setup/vision-p2-detector-evidence/117093-frame0-onnx-reference.npz.
+# query class0_logit class1_logit cx cy w h
+0 -6.739478 1.0075665 0.67102146 0.33875665 0.00722538 0.07197303
+1 -6.7139115 0.9568987 0.42866591 0.33139890 0.00773092 0.06684621

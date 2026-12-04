@@ -17,6 +17,7 @@ auto TensorRtDetector::Decode(
     constexpr std::size_t kBatch = 2;
     constexpr std::size_t kBoxes = 300;
     constexpr std::size_t kClasses = 91;
+    constexpr std::size_t kPersonClass = 1;  // Sparse COCO category ID in the exported head.
     if (width <= 0 || height <= 0 || dets.size() != kBatch * kBoxes * 4 ||
         labels.size() != kBatch * kBoxes * kClasses) {
         throw std::invalid_argument("invalid TensorRT detection output shape or image geometry");
@@ -29,7 +30,7 @@ auto TensorRtDetector::Decode(
     for (std::size_t camera = 0; camera < kBatch; ++camera) {
         for (std::size_t box = 0; box < kBoxes; ++box) {
             const auto index = camera * kBoxes + box;
-            const float logit = labels[index * kClasses];
+            const float logit = labels[index * kClasses + kPersonClass];
             if (!std::isfinite(logit) || logit < 0) {
                 continue;
             }
