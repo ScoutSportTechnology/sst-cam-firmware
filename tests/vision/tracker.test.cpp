@@ -88,6 +88,141 @@ TEST(VisionTracker, IgnoresOutOfOrderBatches) {
     EXPECT_NEAR(stale.ball->box.x, 1000, 1);
 }
 
+TEST(VisionTracker, ExpiresPersonBeforeMatchingAfterLongGap) {
+    RigEstimateGeometry geometry;
+    Tracker tracker(geometry);
+    const auto first = tracker.Update(
+        {1,
+         1'000'000'000,
+         "oracle",
+         0,
+         {{0, DetectionClass::kPerson, DetectionRole::kPlayer, {1000, 900, 60, 140}, 0.9F}}});
+    ASSERT_EQ(first.persons.size(), 1);
+    const auto after_gap = tracker.Update(
+        {2,
+         3'000'000'000,
+         "oracle",
+         0,
+         {{0, DetectionClass::kPerson, DetectionRole::kPlayer, {1000, 900, 60, 140}, 0.9F}}});
+    ASSERT_EQ(after_gap.persons.size(), 1);
+    EXPECT_NE(after_gap.persons.front().id, first.persons.front().id);
+}
+
+TEST(VisionTracker, RecoversBallVelocityAfterMissingObservation) {
+    RigEstimateGeometry geometry;
+    Tracker tracker(geometry);
+    tracker.Update(
+        {1,
+         1'000'000'000,
+         "oracle",
+         0,
+         {{0, DetectionClass::kBall, DetectionRole::kUnknown, {1000, 900, 20, 20}, 0.9F}}});
+    tracker.Update(
+        {2,
+         1'100'000'000,
+         "oracle",
+         0,
+         {{0, DetectionClass::kBall, DetectionRole::kUnknown, {1100, 900, 20, 20}, 0.9F}}});
+    tracker.Update({3, 1'200'000'000, "oracle", 0, {}});
+    const auto recovered = tracker.Update(
+        {4,
+         1'300'000'000,
+         "oracle",
+         0,
+         {{0, DetectionClass::kBall, DetectionRole::kUnknown, {1300, 900, 20, 20}, 0.9F}}});
+    if (!recovered.ball) {
+        FAIL() << "Ball track lost across one missed observation";
+        return;
+    }
+    EXPECT_NEAR(recovered.ball->vx, 1000, 5);
+    const auto predicted = tracker.Update({5, 1'400'000'000, "oracle", 0, {}});
+    if (!predicted.ball) {
+        FAIL() << "Recovered ball track was not extrapolated";
+        return;
+    }
+    EXPECT_NEAR(predicted.ball->box.x, 1400, 5);
+}
+
+TEST(VisionTracker, RejectsImplausibleBallJumpOverShortInterval) {
+    RigEstimateGeometry geometry;
+    Tracker tracker(geometry);
+    const auto first = tracker.Update(
+        {1,
+         1'000'000'000,
+         "oracle",
+         0,
+         {{0, DetectionClass::kBall, DetectionRole::kUnknown, {1000, 900, 20, 20}, 0.9F}}});
+    ASSERT_TRUE(first.ball.has_value());
+    const auto jump = tracker.Update(
+        {2,
+         1'001'000'000,
+         "oracle",
+         0,
+         {{0, DetectionClass::kBall, DetectionRole::kUnknown, {1200, 900, 20, 20}, 0.9F}}});
+    if (!jump.ball) {
+        FAIL() << "Prior ball track should survive a spurious jump";
+        return;
+    }
+    EXPECT_LT(jump.ball->vx, 3000);
+    EXPECT_EQ(jump.ball->id, first.ball->id);  // NOLINT(bugprone-unchecked-optional-access) //
+                                               // floor-ok: ASSERT_TRUE guards first.ball
+}
+
+TEST(VisionTracker, DoesNotSpawnSecondIdForSameCameraDuplicate) {
+    RigEstimateGeometry geometry;
+    Tracker tracker(geometry);
+    const auto first = tracker.Update(
+        {1,
+         1'000'000'000,
+         "oracle",
+         0,
+         {{0, DetectionClass::kPerson, DetectionRole::kPlayer, {1000, 900, 60, 140}, 0.9F}}});
+    ASSERT_EQ(first.persons.size(), 1);
+    const auto duplicates = tracker.Update(
+        {2,
+         1'100'000'000,
+         "oracle",
+         0,
+         {{0, DetectionClass::kPerson, DetectionRole::kPlayer, {1005, 902, 60, 140}, 0.9F},
+          {0, DetectionClass::kPerson, DetectionRole::kPlayer, {1010, 903, 60, 140}, 0.8F}}});
+    ASSERT_EQ(duplicates.persons.size(), 1);
+    EXPECT_EQ(duplicates.persons.front().id, first.persons.front().id);
+}
+
+TEST(VisionTracker, RetainsTwoIdsThroughCrossingWithReversedDetectionOrder) {
+    RigEstimateGeometry geometry;
+    Tracker tracker(geometry);
+    const auto first = tracker.Update(
+        {1,
+         1'000'000'000,
+         "oracle",
+         0,
+         {{0, DetectionClass::kPerson, DetectionRole::kPlayer, {1000, 900, 40, 100}, 0.9F},
+          {0, DetectionClass::kPerson, DetectionRole::kPlayer, {1200, 900, 40, 100}, 0.9F}}});
+    ASSERT_EQ(first.persons.size(), 2);
+    const auto left_id = first.persons[0].id;
+    const auto right_id = first.persons[1].id;
+    tracker.Update(
+        {2,
+         1'100'000'000,
+         "oracle",
+         0,
+         {{0, DetectionClass::kPerson, DetectionRole::kPlayer, {1050, 900, 40, 100}, 0.9F},
+          {0, DetectionClass::kPerson, DetectionRole::kPlayer, {1130, 900, 40, 100}, 0.9F}}});
+    const auto crossed = tracker.Update(
+        {3,
+         1'200'000'000,
+         "oracle",
+         0,
+         {{0, DetectionClass::kPerson, DetectionRole::kPlayer, {1080, 900, 40, 100}, 0.9F},
+          {0, DetectionClass::kPerson, DetectionRole::kPlayer, {1120, 900, 40, 100}, 0.9F}}});
+    ASSERT_EQ(crossed.persons.size(), 2);
+    EXPECT_EQ(crossed.persons[0].id, left_id);
+    EXPECT_EQ(crossed.persons[1].id, right_id);
+    EXPECT_NEAR(crossed.persons[0].box.x, 1120, 1);
+    EXPECT_NEAR(crossed.persons[1].box.x, 1080, 1);
+}
+
 // NOLINTEND(readability-magic-numbers)
 }  // namespace
 }  // namespace sst::vision

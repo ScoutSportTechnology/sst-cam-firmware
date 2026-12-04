@@ -17,8 +17,10 @@ class Tracker {
    private:
     struct State {
         Track track;
+        DetectionBox observed_box;
         std::uint64_t observed_ns{0};
         std::uint64_t age_ns{0};
+        bool velocity_established{false};
     };
 
     struct AssociationContext {
@@ -30,6 +32,14 @@ class Tracker {
 
     auto UpdateClass(std::vector<State>& states, const std::vector<ProjectedDetection>& projected,
                      AssociationContext context) -> void;
+    auto MatchDetections(std::vector<State>& states,
+                         const std::vector<ProjectedDetection>& projected,
+                         AssociationContext context) -> void;
+    auto MatchPass(std::vector<State>& states, const std::vector<ProjectedDetection>& projected,
+                   AssociationContext context, float threshold, std::vector<bool>& matched,
+                   std::vector<DetectionBox>& accepted) -> void;
+    [[nodiscard]] auto Nearest(const std::vector<State>& states, const std::vector<bool>& matched,
+                 const DetectionBox& box, AssociationContext context) const -> std::size_t;
 
     const ICameraGeometry& geometry_;
     std::vector<State> persons_;
