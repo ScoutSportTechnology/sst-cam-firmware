@@ -52,6 +52,8 @@
 #include "adapters/streaming/gst_rtmp/gst-rtmp-streamer.hpp"
 #include "adapters/streaming/gst_rtsp/gst-rtsp-app-stream-server.hpp"
 #include "app/capture/services/capture-diagnostic.hpp"
+#include "app/vision/services/detector-diagnostic.hpp"
+#include "adapters/vision/tensorrt-loader.hpp"
 #include "app/config/services/config_loader/config-loader.hpp"
 #include "app/control/cli.hpp"
 #include "app/control/services/dispatcher/command-dispatcher.hpp"
@@ -699,7 +701,18 @@ auto main(int argc, char* argv[]) -> int {
         return cli_result.exit_code;
     }
 
-    // The operator-only diagnostic must not initialize the normal GStreamer/control plane.
+    // Operator-only diagnostics must not initialize the normal GStreamer/control plane.
+    if (cli_result.action == sst::control::CliAction::kDetectorDiagnostic) {
+        try {
+            auto detector = sst::vision::LoadTensorRtDetector(std::getenv("SST_DETECTOR_ENGINE"));
+            return sst::vision::RunDetectorDiagnostic(
+                sst::capture::argus::MakeArgusHardware(), *detector,
+                std::chrono::seconds(cli_result.diagnostic_seconds), std::cout);
+        } catch (const std::exception& e) {
+            spdlog::critical("detector diagnostic failed: {}", e.what());
+            return 1;
+        }
+    }
     if (cli_result.action == sst::control::CliAction::kCaptureDiagnostic) {
         try {
             const auto kDiagnosticDuration = std::chrono::seconds(cli_result.diagnostic_seconds);

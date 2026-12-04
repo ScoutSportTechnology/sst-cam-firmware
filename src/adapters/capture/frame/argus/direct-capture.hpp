@@ -52,6 +52,10 @@ struct Sample {
     std::uint32_t capture_id{0};
     std::uint32_t request_id{0};
     std::uint64_t timestamp_ns{0};
+    void* luma_plane{nullptr};
+    void* chroma_plane{nullptr};
+    int luma_pitch{0};
+    int chroma_pitch{0};
     float luma{0};
     float red{1};
     float blue{1};

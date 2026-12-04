@@ -17,6 +17,7 @@ SST Camera Firmware - Jetson Orin Nano embedded runtime
 Options:
   --version             Print version information and exit
   --capture-diagnostic  Run isolated Argus check (gate SST_ENABLE_ARGUS_DIAGNOSTIC=1; optional SST_ARGUS_DIAGNOSTIC_START=dark|bright, SST_ARGUS_DIAGNOSTIC_SECONDS=1..600, SST_ARGUS_DIAGNOSTIC_TARGET=0.30 test-only)
+  --detector-diagnostic Run gated 4K30 + TensorRT detector (SST_ENABLE_VISION_DETECTOR=1, SST_DETECTOR_ENGINE=path, SST_DETECTOR_SECONDS=1..600)
   -h, --help            Print this help message and exit
 
 Without options, starts the firmware (normal systemd behavior).
@@ -67,6 +68,32 @@ auto ParseArgs(int argc, char** argv, const std::string& version,
         return result;
     }
 
+    if (argc == 2 && std::string(argv[1]) == "--detector-diagnostic") {
+        const char* gate = std::getenv("SST_ENABLE_VISION_DETECTOR");
+        const char* engine = std::getenv("SST_DETECTOR_ENGINE");
+        if (gate == nullptr || std::string(gate) != "1" || engine == nullptr || *engine == '\0') {
+            result.action = CliAction::kError;
+            result.error = "sst_cam_firmware: detector diagnostic requires SST_ENABLE_VISION_DETECTOR=1 and SST_DETECTOR_ENGINE\n";
+            result.exit_code = 2;
+            return result;
+        }
+        const char* seconds = std::getenv("SST_DETECTOR_SECONDS");
+        if (seconds != nullptr) {
+            const std::string value(seconds);
+            int parsed = 0;
+            const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), parsed);
+            if (error != std::errc{} || end != value.data() + value.size() || parsed < 1 ||
+                parsed > kDefaultDiagnosticSeconds) {
+                result.action = CliAction::kError;
+                result.error = "sst_cam_firmware: detector seconds must be 1..600\n";
+                result.exit_code = 2;
+                return result;
+            }
+            result.diagnostic_seconds = parsed;
+        }
+        result.action = CliAction::kDetectorDiagnostic;
+        return result;
+    }
     if (argc == 2 && std::string(argv[1]) == "--capture-diagnostic") {
         const char* gate = std::getenv("SST_ENABLE_ARGUS_DIAGNOSTIC");
         if (gate == nullptr || std::string(gate) != "1") {
@@ -91,9 +118,10 @@ auto ParseArgs(int argc, char** argv, const std::string& version,
         return result;
     }
     for (int i = 1; i < argc; ++i) {
-        if (argc > 2 && std::string(argv[i]) == "--capture-diagnostic") {
+        if (argc > 2 && (std::string(argv[i]) == "--capture-diagnostic" ||
+                         std::string(argv[i]) == "--detector-diagnostic")) {
             result.action = CliAction::kError;
-            result.error = "sst_cam_firmware: --capture-diagnostic must be used alone\n";
+            result.error = "sst_cam_firmware: diagnostics must be used alone\n";
             result.exit_code = 2;
             return result;
         }

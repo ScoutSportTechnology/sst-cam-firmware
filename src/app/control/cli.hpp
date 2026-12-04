@@ -14,6 +14,7 @@ enum class CliAction : std::uint8_t {
     kPrintVersion,
     kPrintHelp,
     kCaptureDiagnostic,
+    kDetectorDiagnostic,
     kError,
 };
 

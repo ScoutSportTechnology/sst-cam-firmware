@@ -217,6 +217,7 @@ file(GLOB_RECURSE CORE_SOURCES CONFIGURE_DEPENDS
 
 list(FILTER CORE_SOURCES EXCLUDE REGEX ".*/main\\.cpp$")
 list(FILTER CORE_SOURCES EXCLUDE REGEX ".*/capture/frame/argus/argus-hardware\\.cpp$")
+list(FILTER CORE_SOURCES EXCLUDE REGEX ".*/adapters/vision/tensorrt-detector\\.cpp$")
 
 add_library(sst_cam_firmware_internal_libs STATIC ${CORE_SOURCES})
 
@@ -232,6 +233,8 @@ find_library(SST_ARGUS_LIBRARY NAMES nvargus_socketclient PATHS "${CMAKE_SYSROOT
 find_library(SST_NVBUF_LIBRARY NAMES nvbufsurface PATHS "${CMAKE_SYSROOT}/usr/lib/aarch64-linux-gnu/tegra" NO_DEFAULT_PATH REQUIRED)
 find_library(SST_CUDA_LIBRARY NAMES cuda PATHS "${CMAKE_SYSROOT}/usr/local/cuda-13.2/targets/sbsa-linux/lib/stubs" NO_DEFAULT_PATH REQUIRED)
 find_library(SST_CUDART_LIBRARY NAMES cudart PATHS "${CMAKE_SYSROOT}/usr/local/cuda-13.2/lib64" NO_DEFAULT_PATH REQUIRED)
+find_library(SST_NVRTC_LIBRARY NAMES nvrtc PATHS "${CMAKE_SYSROOT}/usr/local/cuda-13.2/lib64" NO_DEFAULT_PATH REQUIRED)
+find_library(SST_TENSORRT_LIBRARY NAMES nvinfer REQUIRED)
 find_library(SST_EGL_LIBRARY NAMES EGL REQUIRED)
 
 add_library(sst_argus_hardware SHARED src/adapters/capture/frame/argus/argus-hardware.cpp)
@@ -250,6 +253,12 @@ target_include_directories(sst_cam_firmware_internal_libs PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/src
     ${CMAKE_CURRENT_SOURCE_DIR}/third_party
 )
+add_library(sst_tensorrt_detector SHARED src/adapters/vision/tensorrt-detector.cpp)
+set_target_properties(sst_tensorrt_detector PROPERTIES LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+target_include_directories(sst_tensorrt_detector PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_include_directories(sst_tensorrt_detector SYSTEM PRIVATE ${SST_CUDA_INCLUDE})
+target_link_libraries(sst_tensorrt_detector PRIVATE sst_cam_firmware_external_libs
+    ${SST_CUDA_LIBRARY} ${SST_CUDART_LIBRARY} ${SST_NVRTC_LIBRARY} ${SST_TENSORRT_LIBRARY})
 
 # Firmware build version, stamped from the release tag or `git describe` at
 # configure time. This is reported over the wire in DeviceInfoResponse.
