@@ -33,17 +33,35 @@ TEST(VisionReplayEvaluation, V2HeaderRequiresValidatedExactSplit) {
         return;
     }
     EXPECT_EQ(split.value().cameras[1].offset_x, 3660);
-    EXPECT_THROW(parse(R"({"schema_version":2,"source":"oracle","params":{},"cameras":[]})"),
-                 std::invalid_argument);
+    // Keep the outer camera declaration valid so each failure exercises v2 metadata.
+    try {
+        (void)parse(valid.substr(0, valid.find(",\"geometry\"")) + "}");
+        FAIL() << "Missing v2 geometry accepted";
+    } catch (const std::invalid_argument& error) {
+        EXPECT_NE(std::string(error.what()).find("key 'geometry' not found"), std::string::npos);
+    }
+    const auto geometry_start = valid.find("\"geometry\"");
     for (const auto& [field, value] :
          {std::pair{"\"offset_x\":3660", "\"offset_x\":3659"},
           std::pair{"\"width\":7500", "\"width\":7499"},
-          std::pair{"\"height\":2160", "\"height\":2161"},
           std::pair{"\"max_reprojection_error_px\":0", "\"max_reprojection_error_px\":-1"},
-          std::pair{"\"id\":1", "\"id\":2"}, std::pair{"\"offset_y\":0", "\"offset_y\":-1"}}) {
+          std::pair{"\"offset_y\":0", "\"offset_y\":-1"}}) {
         auto bad = valid;
-        bad.replace(bad.find(field), std::string(field).size(), value);
+        bad.replace(bad.find(field, geometry_start), std::string(field).size(), value);
         EXPECT_THROW(parse(bad), std::invalid_argument) << field;
+    }
+    const auto camera_start = valid.find("\"id\":1", geometry_start);
+    for (const auto& [field, value] :
+         {std::pair{"\"id\":1", "\"id\":2"}, std::pair{"\"height\":2160", "\"height\":2161"},
+          std::pair{"\"width\":3840", "\"width\":3839"}}) {
+        auto bad = valid;
+        bad.replace(bad.find(field, camera_start), std::string(field).size(), value);
+        try {
+            (void)parse(bad);
+            FAIL() << "Invalid geometry camera metadata accepted: " << field;
+        } catch (const std::invalid_argument& error) {
+            EXPECT_STREQ(error.what(), "invalid replay split camera metadata") << field;
+        }
     }
     auto nonfinite = valid;
     nonfinite.replace(nonfinite.find("\"max_reprojection_error_px\":0"),
