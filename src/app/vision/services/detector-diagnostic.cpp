@@ -8,6 +8,7 @@
 #include <stdexcept>
 #include <vector>
 
+#include "app/vision/services/detector-minute-counts.hpp"
 #include "app/vision/services/detector-runner.hpp"
 
 namespace sst::vision {
@@ -30,15 +31,17 @@ auto RunDetectorDiagnostic(std::shared_ptr<sst::capture::argus::Hardware> hardwa
     sst::capture::argus::DirectCapture capture(std::move(hardware), true);
     std::mutex results_mutex;
     std::vector<double> latencies_ms;
+    DetectorMinuteCounts minute_counts;
     std::uint64_t detections = 0;
+    capture.Start();
+    const auto start = Clock::now();
     detector.SetResults([&](const DetectionSet& set) {
         std::lock_guard lock(results_mutex);
         latencies_ms.push_back(static_cast<double>(set.inference_latency_ns) /
                                kNanosecondsPerMillisecond);
         detections += set.detections.size();
+        minute_counts.Record(Clock::now() - start, set.detections.size());
     });
-    capture.Start();
-    const auto start = Clock::now();
     auto next_report = start + kReportInterval;
     std::uint64_t pair_id = 0;
     std::uint64_t last_skips = 0;
@@ -82,7 +85,9 @@ auto RunDetectorDiagnostic(std::shared_ptr<sst::capture::argus::Hardware> hardwa
                    ? 0.0
                    : latencies_ms[(latencies_ms.size() - 1) * percentage / kPercent];
     };
-    const auto elapsed = std::chrono::duration<double>(Clock::now() - start).count();
+    const auto duration_elapsed = Clock::now() - start;
+    const auto elapsed = std::chrono::duration<double>(duration_elapsed).count();
+    minute_counts.Write(duration_elapsed, output);
     output << "detector_final elapsed_s=" << elapsed << " paired=" << pair_id
            << " results=" << latencies_ms.size() << " detections=" << detections
            << " hz=" << static_cast<double>(latencies_ms.size()) / elapsed
