@@ -34,8 +34,10 @@ TEST(VisionGeometry, JitteredCrossCameraDuplicateKeepsOnePlayer) {
         {0, DetectionClass::kPerson, DetectionRole::kPlayer, {3700, 900, 50, 120}, 0.85F});
     const auto right = geometry.ToPanorama(
         {1, DetectionClass::kPerson, DetectionRole::kPlayer, {54, 902, 50, 120}, 0.75F});
-    ASSERT_TRUE(left);
-    ASSERT_TRUE(right);
+    if (!left || !right) {
+        FAIL() << "Both noisy views should project";
+        return;
+    }
     const auto unique = Dedupe({*left, *right});
     ASSERT_EQ(unique.size(), 1);
     EXPECT_EQ(unique[0].camera, 0);

@@ -83,7 +83,7 @@ TEST(VisionReplayEvaluation, EmitsThirtyHertzPoseBetweenSparseObservations) {
     EXPECT_EQ(result.frames, 2);
     EXPECT_EQ(result.output_frames, 14);
     EXPECT_EQ(result.pose.output_ticks(), 14);
-    EXPECT_EQ(result.pose.edge_ticks(), 14);  // full-height crop touches the vertical boundary
+    EXPECT_EQ(result.pose.edge_ticks(), 0);  // centered full-height crop is not a pan edge
     EXPECT_EQ(result.samples.size(), 2);
     std::filesystem::remove_all(root);
 }

@@ -45,8 +45,7 @@ inline auto Dedupe(std::vector<ProjectedDetection> detections) -> std::vector<Pr
                    vertical_centers <
                        std::min(detection.box.h, kept.box.h) * kVerticalCenterTolerance &&
                    (aligned_edge ||
-                    horizontal_centers <
-                        std::min(detection.box.w, kept.box.w) * kCenterTolerance);
+                    horizontal_centers < std::min(detection.box.w, kept.box.w) * kCenterTolerance);
         };
         if (std::ranges::none_of(unique, overlapping)) {
             unique.push_back(detection);
