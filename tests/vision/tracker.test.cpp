@@ -152,7 +152,11 @@ TEST(VisionTracker, RejectsImplausibleBallJumpOverShortInterval) {
          "oracle",
          0,
          {{0, DetectionClass::kBall, DetectionRole::kUnknown, {1000, 900, 20, 20}, 0.9F}}});
-    ASSERT_TRUE(first.ball.has_value());
+    if (!first.ball) {
+        FAIL() << "Initial ball track missing";
+        return;
+    }
+    const auto initial_id = first.ball->id;
     const auto jump = tracker.Update(
         {2,
          1'001'000'000,
@@ -164,8 +168,7 @@ TEST(VisionTracker, RejectsImplausibleBallJumpOverShortInterval) {
         return;
     }
     EXPECT_LT(jump.ball->vx, 3000);
-    EXPECT_EQ(jump.ball->id, first.ball->id);  // NOLINT(bugprone-unchecked-optional-access) //
-                                               // floor-ok: ASSERT_TRUE guards first.ball
+    EXPECT_EQ(jump.ball->id, initial_id);
 }
 
 TEST(VisionTracker, DoesNotSpawnSecondIdForSameCameraDuplicate) {
