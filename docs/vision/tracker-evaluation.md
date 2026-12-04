@@ -29,17 +29,17 @@ The table above is **historical 2.5 Hz / 11-frame evidence**, not acceptance at 
 
 | Clip | Input | Matched / 19,800 | Continuity | ID switches | Switches / 100 GT tracks | Mean normalized pose jerk | Edge ticks / 1,799 | Ball-track observations / 900 |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 117093 | Oracle | 19,703 | 99.51% | 25 | 113.6 | 67.83 | 1,799 | 0 |
-| 117093 | Noisy 5% misses | 17,788 | 89.84% | 3,440 | 15,636.4 | 108.22 | 1,799 | 0 |
-| 117093 | Noisy 15% misses | 16,651 | 84.10% | 3,358 | 15,263.6 | 159.50 | 1,799 | 0 |
-| 117093 | Noisy 30% misses | 15,003 | 75.77% | 3,340 | 15,181.8 | 177.34 | 1,799 | 0 |
-| 117093 | RF-DETR Small CPU, untiled | 12,056 | 60.89% | 264 | 1,200.0 | 115.74 | 1,692 | 900 |
-| 118575 | Oracle | 19,701 | 99.50% | 76 | 345.5 | 48.21 | 1,799 | 0 |
-| 118575 | Noisy 5% misses | 17,570 | 88.74% | 2,263 | 10,286.4 | 132.14 | 1,799 | 0 |
-| 118575 | Noisy 15% misses | 16,371 | 82.68% | 2,745 | 12,477.3 | 192.88 | 1,799 | 0 |
-| 118575 | Noisy 30% misses | 14,492 | 73.19% | 2,926 | 13,300.0 | 218.22 | 1,799 | 0 |
-| 118575 | RF-DETR Small CPU, untiled | 9,478 | 47.87% | 105 | 477.3 | 108.84 | 1,799 | 897 |
+| 117093 | Oracle | 19,800 | 100.00% | 24 | 109.1 | 58.23 | 1,799 | 0 |
+| 117093 | Noisy 5% misses | 18,007 | 90.94% | 3,660 | 16,636.4 | 109.14 | 1,799 | 0 |
+| 117093 | Noisy 15% misses | 16,951 | 85.61% | 3,641 | 16,550.0 | 142.90 | 1,799 | 0 |
+| 117093 | Noisy 30% misses | 15,301 | 77.28% | 3,576 | 16,254.5 | 166.90 | 1,799 | 0 |
+| 117093 | RF-DETR Small CPU, untiled | 12,073 | 60.97% | 295 | 1,340.9 | 117.80 | 1,690 | 900 |
+| 118575 | Oracle | 19,800 | 100.00% | 82 | 372.7 | 54.41 | 1,799 | 0 |
+| 118575 | Noisy 5% misses | 17,661 | 89.20% | 2,412 | 10,963.6 | 129.22 | 1,799 | 0 |
+| 118575 | Noisy 15% misses | 16,509 | 83.38% | 2,653 | 12,059.1 | 164.61 | 1,799 | 0 |
+| 118575 | Noisy 30% misses | 14,654 | 74.01% | 3,064 | 13,927.3 | 194.73 | 1,799 | 0 |
+| 118575 | RF-DETR Small CPU, untiled | 9,519 | 48.08% | 150 | 681.8 | 116.32 | 1,799 | 897 |
 
-**Interpretation and limits:** The full-rate pre-fix oracle had 282 / 281 switches; clipped cross-camera duplicates and global nearest-pair association reduced them to **25 / 76**, but neither meets the target of approximately zero. Matched coverage also fell below 100%, and the two camera views are synthetic, uncalibrated projections. All noisy replays produced thousands of switches: identity is **not robust to the tested jitter/misses/false positives**. RF's lower switch counts are not evidence of better identity stability because continuity is only 60.89% / 47.87%. The ball relevance gate requires a persistent confident track near moving players or a moving ball; its thresholds are heuristics, and the MOT data has no ball GT. Thus 900 / 897 RF ball-track observations do not establish true ball detection, tracking or ball-in-frame accuracy. Edge time is the fraction of distinct 30 Hz output ticks where **any** crop boundary touches the synthetic panorama boundary. The initial/default 3,840-wide crop fills the 2,160-high panorama, so this measure is 100% even for centered oracle/noisy poses; it cannot separately diagnose horizontal time-at-edge. Jerk is normalized signed pan/zoom jerk on those output ticks, not a perceptual rating. No Jetson, calibrated seam, hardware video, thermal or real-time validation was performed; the CPU RF inference is much slower than 15 Hz.
+**Interpretation and limits:** The full-rate pre-fix oracle had 282 / 281 switches; clipped cross-camera duplicates, global nearest-pair association, a tighter close-birth criterion and a full-view seam preference leave **24 / 82**, but neither meets the target of approximately zero. Oracle matched coverage is now 100% in both clips, while the two camera views are synthetic, uncalibrated projections. All noisy replays produced thousands of switches: identity is **not robust to the tested jitter/misses/false positives**. RF's lower switch counts are not evidence of better identity stability because continuity is only 60.97% / 48.08%. The ball relevance gate requires a persistent *observed* confident track near moving players or a moving ball; predicted-only ball frames emit zero confidence to prevent a one-frame false candidate from satisfying persistence. Thresholds remain heuristics, and the MOT data has no ball GT. Thus 900 / 897 RF ball-track observations do not establish true ball detection, tracking or ball-in-frame accuracy. Edge time is the fraction of distinct 30 Hz output ticks where **any** crop boundary touches the synthetic panorama boundary. The initial/default 3,840-wide crop fills the 2,160-high panorama, so this measure is 100% even for centered oracle/noisy poses; it cannot separately diagnose horizontal time-at-edge. Jerk is normalized signed pan/zoom jerk on those output ticks, not a perceptual rating. No Jetson, calibrated seam, hardware video, thermal or real-time validation was performed; the CPU RF inference is much slower than 15 Hz.
 
 The JSONL and metrics files are in `/root/setup/vision-p2-tracker/replays-v2/` and are **not committed**. The matched 30-frame tiled-vs-untiled comparison is documented in the dataset provenance. Twenty new 1920×1080 pose-driven PNG crops (oracle and RF at frames 150/450/750/1050/1350 in both clips) and their source-to-pose timing/CC BY 4.0 attribution are in `/root/setup/vision-p2-tracker/crops-v2/README.md`; these are modified panoramic stills, not calibrated output. This branch remains **NEEDS_REVIEW**; no PR is opened until the detector branch merges.
