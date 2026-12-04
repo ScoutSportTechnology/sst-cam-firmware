@@ -13,7 +13,10 @@ inline auto Dedupe(std::vector<ProjectedDetection> detections) -> std::vector<Pr
     constexpr float kVerticalCenterTolerance = 0.1F;
     constexpr float kAlignedEdgeTolerance = 1.0F;
     std::ranges::sort(detections, [](const auto& first, const auto& second) {
-        return first.confidence > second.confidence;
+        if (first.confidence != second.confidence) {
+            return first.confidence > second.confidence;
+        }
+        return first.box.w * first.box.h > second.box.w * second.box.h;
     });
     std::vector<ProjectedDetection> unique;
     for (const auto& detection : detections) {

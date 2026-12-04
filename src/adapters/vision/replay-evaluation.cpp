@@ -69,18 +69,26 @@ auto EvaluateReplay(const std::pair<std::filesystem::path, std::filesystem::path
     std::optional<TrackSet> latest_tracks;
     VirtualCameraPose last_pose;
     std::uint64_t output_index = 0;
+    std::optional<std::uint64_t> previous_pair_id;
+    std::optional<std::uint64_t> previous_timestamp_ns;
     std::string line;
     while (std::getline(truth, line)) {
         const auto ground_truth_frame = nlohmann::json::parse(line);
         const auto pair_id = ground_truth_frame.at("pair_id").get<std::uint64_t>();
+        const auto timestamp_ns = ground_truth_frame.at("sensor_timestamp_ns").get<std::uint64_t>();
+        if ((previous_pair_id && pair_id <= *previous_pair_id) ||
+            (previous_timestamp_ns && timestamp_ns <= *previous_timestamp_ns)) {
+            throw std::invalid_argument("ground truth pairs and timestamps must increase");
+        }
+        previous_pair_id = pair_id;
+        previous_timestamp_ns = timestamp_ns;
         std::optional<DetectionSet> current_set;
         detector.SetResults([&](DetectionSet set) { current_set = std::move(set); });
         if (!detector.Submit(pair_id, {}) || !current_set) {
             throw std::invalid_argument("ground truth pair has no matching replay");
         }
         const auto& set = *current_set;
-        if (ground_truth_frame.at("pair_id") != set.pair_id ||
-            ground_truth_frame.at("sensor_timestamp_ns") != set.sensor_timestamp_ns) {
+        if (pair_id != set.pair_id || timestamp_ns != set.sensor_timestamp_ns) {
             throw std::invalid_argument("replay and ground truth pair mismatch");
         }
         if (!latest_tracks) {
@@ -106,6 +114,9 @@ auto EvaluateReplay(const std::pair<std::filesystem::path, std::filesystem::path
         ++result.output_frames;
         result.samples.push_back({set.pair_id, set.sensor_timestamp_ns, output_ns, last_pose});
         ++result.frames;
+    }
+    if (!detector.Empty()) {
+        throw std::invalid_argument("replay has unmatched pairs");
     }
     return result;
 }

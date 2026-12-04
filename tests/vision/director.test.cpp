@@ -51,6 +51,21 @@ TEST(VisionDirector, PersistentStaticSpareBallAndGoalkeeperDoNotPullFromPlay) {
     EXPECT_EQ(pose.crop_width, 3840);
 }
 
+TEST(VisionDirector, OneBallDetectionThenMissBesideActivePlayersDoesNotGuideFraming) {
+    Director director;
+    director.Pose({}, 1'000'000'000);
+    TrackSet observed{1,
+                      1'033'333'333,
+                      {{2, DetectionClass::kPerson, {2500, 900, 100, 200}, 300, 0, 1.0F}},
+                      Track{1, DetectionClass::kBall, {6000, 1100, 20, 20}, 0, 0, 1.0F}};
+    director.Pose(observed, observed.sensor_timestamp_ns);
+    observed.sensor_timestamp_ns += 66'666'667;
+    observed.ball->confidence = 0;  // tracker predicts position, not a new detection
+    const auto pose = director.Pose(observed, observed.sensor_timestamp_ns);
+    EXPECT_LT(pose.center_x, 3750);
+    EXPECT_EQ(pose.crop_width, 3840);
+}
+
 TEST(VisionDirector, PersistentBallNearActivePlayersGuidesSmoothBoundedPose) {
     Director director;
     director.Pose({}, 1'000'000'000);

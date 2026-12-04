@@ -71,7 +71,20 @@ TEST(VisionGeometry, FullViewWinsBeforeClippedNeighborAtSeam) {
         }
     }
     ASSERT_EQ(mapped.size(), views.size());
-    EXPECT_EQ(Dedupe(mapped).size(), 3);
+    const auto unique = Dedupe(mapped);
+    ASSERT_EQ(unique.size(), 3);
+    EXPECT_EQ(std::ranges::count_if(unique,
+                                    [](const auto& person) {
+                                        return person.camera == 1 &&
+                                               std::abs(person.box.w - 29.3F) < 0.1F;
+                                    }),
+              1);
+    EXPECT_EQ(std::ranges::count_if(unique,
+                                    [](const auto& person) {
+                                        return person.camera == 1 &&
+                                               std::abs(person.box.w - 40.28F) < 0.1F;
+                                    }),
+              1);
 }
 
 TEST(VisionGeometry, NearbyDistinctPlayersAreNotCollapsed) {

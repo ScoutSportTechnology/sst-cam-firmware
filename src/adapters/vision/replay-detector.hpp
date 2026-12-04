@@ -14,6 +14,7 @@ class ReplayDetector final : public IDetector {
     explicit ReplayDetector(std::istream& input);
     auto Submit(std::uint64_t pair_id, const sst::pipeline::FramePair& pair) -> bool override;
     [[nodiscard]] auto Skipped() const -> std::uint64_t override { return skipped_; }
+    [[nodiscard]] auto Empty() const -> bool { return sets_.empty(); }
     auto SetResults(Results results) -> void override { results_ = std::move(results); }
 
    private:

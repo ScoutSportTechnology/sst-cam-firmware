@@ -66,6 +66,43 @@ TEST(VisionTracker, ExtrapolatesBallAcrossMissButRejectsDistantFalsePositive) {
     EXPECT_EQ(missed.ball->id, moving.ball->id);
 }
 
+TEST(VisionTracker, EmitsZeroConfidenceForPredictedBallUntilObservedAgain) {
+    RigEstimateGeometry geometry;
+    Tracker tracker(geometry);
+    const auto first = tracker.Update(
+        {1,
+         1'000'000'000,
+         "oracle",
+         0,
+         {{0, DetectionClass::kBall, DetectionRole::kUnknown, {1000, 900, 20, 20}, 0.9F}}});
+    if (!first.ball) {
+        FAIL() << "Initial ball track missing";
+        return;
+    }
+    EXPECT_FLOAT_EQ(first.ball->confidence, 0.9F);
+
+    const auto predicted = tracker.Update({2, 1'100'000'000, "oracle", 0, {}});
+    if (!predicted.ball) {
+        FAIL() << "Ball track lost after missed observation";
+        return;
+    }
+    EXPECT_EQ(predicted.ball->id, first.ball->id);
+    EXPECT_FLOAT_EQ(predicted.ball->confidence, 0.0F);
+
+    const auto observed = tracker.Update(
+        {3,
+         1'200'000'000,
+         "oracle",
+         0,
+         {{0, DetectionClass::kBall, DetectionRole::kUnknown, {1010, 900, 20, 20}, 0.8F}}});
+    if (!observed.ball) {
+        FAIL() << "Ball track was not recovered";
+        return;
+    }
+    EXPECT_EQ(observed.ball->id, first.ball->id);
+    EXPECT_FLOAT_EQ(observed.ball->confidence, 0.8F);
+}
+
 TEST(VisionTracker, IgnoresOutOfOrderBatches) {
     RigEstimateGeometry geometry;
     Tracker tracker(geometry);
@@ -190,6 +227,22 @@ TEST(VisionTracker, DoesNotSpawnSecondIdForSameCameraDuplicate) {
           {0, DetectionClass::kPerson, DetectionRole::kPlayer, {1010, 903, 60, 140}, 0.8F}}});
     ASSERT_EQ(duplicates.persons.size(), 1);
     EXPECT_EQ(duplicates.persons.front().id, first.persons.front().id);
+}
+
+TEST(VisionTracker, SpawnsTwoCloseDistinctPlayersOnFirstObservation) {
+    RigEstimateGeometry geometry;
+    Tracker tracker(geometry);
+    const auto first = tracker.Update(
+        {1,
+         1'000'000'000,
+         "oracle",
+         0,
+         {{0, DetectionClass::kPerson, DetectionRole::kPlayer, {1000, 900, 100, 100}, 0.9F},
+          {0, DetectionClass::kPerson, DetectionRole::kPlayer, {1040, 900, 100, 100}, 0.8F}}});
+    ASSERT_EQ(first.persons.size(), 2);
+    EXPECT_NE(first.persons[0].id, first.persons[1].id);
+    EXPECT_NEAR(first.persons[0].box.x, 1000, 1);
+    EXPECT_NEAR(first.persons[1].box.x, 1040, 1);
 }
 
 TEST(VisionTracker, MatchesAllPlayersBeforeAssigningAmbiguousDetection) {

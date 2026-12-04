@@ -1,8 +1,10 @@
 #include <gtest/gtest.h>
 
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <utility>
 
 #include "adapters/vision/replay-evaluation.hpp"
 #include "adapters/vision/rig-estimate-geometry.hpp"
@@ -115,6 +117,86 @@ TEST(VisionReplayEvaluation, SamplePoseIsUpdatedAfterReplayObservation) {
     const auto result = EvaluateReplay({replay, truth}, geometry);
     ASSERT_EQ(result.samples.size(), 2);
     EXPECT_GT(result.samples[1].pose.center_x, result.samples[0].pose.center_x);
+    std::filesystem::remove_all(root);
+}
+
+TEST(VisionReplayEvaluation, RejectsTrailingReplayPairsRegardlessOfIdOrder) {
+    const auto root = std::filesystem::temp_directory_path() / "vision-eval-extra-replay";
+    std::filesystem::create_directories(root);
+    const auto replay = root / "replay.jsonl";
+    const auto truth = root / "truth.jsonl";
+    for (const int extra_id : {2, 8}) {
+        {
+            std::ofstream stream(replay);
+            stream
+                << R"({"schema_version":1,"cameras":[{"id":0,"width":3840,"height":2160},{"id":1,"width":3840,"height":2160}],"source":"oracle","params":{}})"
+                << '\n';
+            stream
+                << R"({"pair_id":5,"sensor_timestamp_ns":200000000,"source_id":"oracle","inference_latency_ns":0,"detections":[]})"
+                << '\n';
+            stream
+                << "{\"pair_id\":" << extra_id
+                << R"(,"sensor_timestamp_ns":240000000,"source_id":"oracle","inference_latency_ns":0,"detections":[]})"
+                << '\n';
+        }
+        {
+            std::ofstream stream(truth);
+            stream
+                << R"({"schema_version":1,"frame_width":4096,"frame_height":1080,"fps":25,"source":"test"})"
+                << '\n';
+            stream << R"({"pair_id":5,"sensor_timestamp_ns":200000000,"persons":[]})" << '\n';
+        }
+        SCOPED_TRACE(extra_id);
+        RigEstimateGeometry geometry;
+        EXPECT_THROW(EvaluateReplay({replay, truth}, geometry), std::invalid_argument);
+    }
+    std::filesystem::remove_all(root);
+}
+
+TEST(VisionReplayEvaluation, RejectsNonIncreasingGroundTruthOrder) {
+    const auto root = std::filesystem::temp_directory_path() / "vision-eval-out-of-order";
+    std::filesystem::create_directories(root);
+    const auto replay = root / "replay.jsonl";
+    const auto truth = root / "truth.jsonl";
+    struct Case {
+        int first_id;
+        int second_id;
+        std::uint64_t first_ns;
+        std::uint64_t second_ns;
+    };
+    for (const auto& test_case :
+         {Case{2, 3, 200'000'000, 200'000'000}, Case{2, 3, 200'000'000, 160'000'000},
+          Case{3, 2, 160'000'000, 200'000'000}}) {
+        {
+            std::ofstream stream(replay);
+            stream
+                << R"({"schema_version":1,"cameras":[{"id":0,"width":3840,"height":2160},{"id":1,"width":3840,"height":2160}],"source":"oracle","params":{}})"
+                << '\n';
+            for (const auto& [id, timestamp] :
+                 {std::pair{test_case.first_id, test_case.first_ns},
+                  std::pair{test_case.second_id, test_case.second_ns}}) {
+                stream << "{\"pair_id\":" << id << ",\"sensor_timestamp_ns\":" << timestamp
+                       << R"(,"source_id":"oracle","inference_latency_ns":0,"detections":[]})"
+                       << '\n';
+            }
+        }
+        {
+            std::ofstream stream(truth);
+            stream
+                << R"({"schema_version":1,"frame_width":4096,"frame_height":1080,"fps":25,"source":"test"})"
+                << '\n';
+            for (const auto& [id, timestamp] :
+                 {std::pair{test_case.first_id, test_case.first_ns},
+                  std::pair{test_case.second_id, test_case.second_ns}}) {
+                stream << "{\"pair_id\":" << id << ",\"sensor_timestamp_ns\":" << timestamp
+                       << R"(,"persons":[]})" << '\n';
+            }
+        }
+        SCOPED_TRACE(test_case.second_id);
+        SCOPED_TRACE(test_case.second_ns);
+        RigEstimateGeometry geometry;
+        EXPECT_THROW(EvaluateReplay({replay, truth}, geometry), std::invalid_argument);
+    }
     std::filesystem::remove_all(root);
 }
 

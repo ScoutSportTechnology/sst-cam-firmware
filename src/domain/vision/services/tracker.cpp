@@ -17,6 +17,7 @@ constexpr float kMaxPersonDistance = 140.0F;
 constexpr float kMaxBallDistance = 220.0F;
 constexpr float kMaxBallSpeed = 3000.0F;  // pixels/s; reject 1 ms jumps across the field
 constexpr float kMotionTieBreak = 0.25F;
+constexpr float kBirthDuplicateTolerance = 0.1F;
 constexpr float kHalf = 0.5F;
 
 auto CenterX(const DetectionBox& box) -> float { return box.x + box.w * kHalf; }
@@ -57,6 +58,9 @@ auto Tracker::Update(const DetectionSet& detections) -> TrackSet {
         const auto best = std::ranges::max_element(
             balls_, {}, [](const State& state) { return state.track.confidence; });
         current_.ball = best->track;
+        if (best->observed_ns != detections.sensor_timestamp_ns) {
+            current_.ball->confidence = 0;
+        }
     }
     return current_;
 }
@@ -170,8 +174,8 @@ auto Tracker::MatchPass(std::vector<State>& states,
             std::ranges::none_of(match.accepted, [&](const DetectionBox& box) {
                 const float horizontal = std::abs(CenterX(box) - CenterX(detection.box));
                 const float vertical = std::abs(CenterY(box) - CenterY(detection.box));
-                return horizontal < std::min(box.w, detection.box.w) * kHalf &&
-                       vertical < std::min(box.h, detection.box.h) * kHalf;
+                return horizontal < std::min(box.w, detection.box.w) * kBirthDuplicateTolerance &&
+                       vertical < std::min(box.h, detection.box.h) * kBirthDuplicateTolerance;
             })) {
             states.push_back({{next_id_++, context.kind, detection.box, 0, 0, detection.confidence},
                               detection.box,
