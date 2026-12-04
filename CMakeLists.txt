@@ -253,10 +253,13 @@ target_include_directories(sst_cam_firmware_internal_libs PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/src
     ${CMAKE_CURRENT_SOURCE_DIR}/third_party
 )
-add_library(sst_tensorrt_detector SHARED src/adapters/vision/tensorrt-detector.cpp)
+add_library(sst_tensorrt_detector SHARED
+    src/adapters/vision/tensorrt-detector.cpp
+    src/adapters/vision/rf-detr-decode.cpp)
 set_target_properties(sst_tensorrt_detector PROPERTIES LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 target_include_directories(sst_tensorrt_detector PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_include_directories(sst_tensorrt_detector SYSTEM PRIVATE ${SST_CUDA_INCLUDE})
+target_link_options(sst_tensorrt_detector PRIVATE "-Wl,--no-undefined")
 target_link_libraries(sst_tensorrt_detector PRIVATE sst_cam_firmware_external_libs
     ${SST_CUDA_LIBRARY} ${SST_CUDART_LIBRARY} ${SST_NVRTC_LIBRARY} ${SST_TENSORRT_LIBRARY})
 # The CUDA SDK's AArch64 atomics are supplied by static libgcc; a dlopen module
