@@ -28,7 +28,8 @@ auto Director::Pose(const TrackSet& tracks,
     float target_x = kPanoramaWidth * kHalf;
     float target_y = kPanoramaHeight * kHalf;
     float target_width = kMaxCropWidth;
-    const bool valid_time = tracks.sensor_timestamp_ns != 0 &&
+    const bool has_observation = tracks.ball.has_value() || !tracks.persons.empty();
+    const bool valid_time = has_observation &&
                             tracks.sensor_timestamp_ns <= output_timestamp_ns + kLookAheadNs &&
                             tracks.sensor_timestamp_ns + kStaleNs >= output_timestamp_ns;
     if (valid_time && tracks.ball && tracks.ball->confidence >= kMinimumBallConfidence) {
@@ -50,11 +51,11 @@ auto Director::Pose(const TrackSet& tracks,
         target_y = sum_y / static_cast<float>(tracks.persons.size());
     }
     const float seconds =
-        previous_output_ns_ == 0 || output_timestamp_ns <= previous_output_ns_
+        !has_previous_output_ || output_timestamp_ns <= previous_output_ns_
             ? 0.0F
             : std::min(static_cast<float>(output_timestamp_ns - previous_output_ns_) / kNsPerSecond,
                        0.1F);
-    if (previous_output_ns_ != 0) {
+    if (has_previous_output_) {
         pose_.crop_width = MoveTowards(pose_.crop_width, target_width, kMaxZoomPerSecond * seconds);
         const float half_width = pose_.crop_width * kHalf;
         pose_.center_x =
@@ -66,6 +67,7 @@ auto Director::Pose(const TrackSet& tracks,
                        half_height, kPanoramaHeight - half_height);
     }
     previous_output_ns_ = output_timestamp_ns;
+    has_previous_output_ = true;
     return pose_;
 }
 

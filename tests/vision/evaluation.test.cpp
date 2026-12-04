@@ -37,6 +37,24 @@ TEST(VisionEvaluation, ConstantAccelerationHasZeroJerk) {
     EXPECT_NEAR(metrics.mean_jerk(), 0, 0.00001);
 }
 
+TEST(VisionEvaluation, DirectionReversalProducesJerk) {
+    PoseMetrics metrics;
+    metrics.Observe({3750, 1080, 3840}, 0);
+    metrics.Observe({3760, 1080, 3840}, 1'000'000'000);
+    metrics.Observe({3750, 1080, 3840}, 2'000'000'000);
+    metrics.Observe({3740, 1080, 3840}, 3'000'000'000);
+    EXPECT_GT(metrics.mean_jerk(), 0);
+}
+
+TEST(VisionEvaluation, VerticalCameraReversalProducesJerk) {
+    PoseMetrics metrics;
+    metrics.Observe({3750, 1080, 3840}, 0);
+    metrics.Observe({3750, 1090, 3840}, 1'000'000'000);
+    metrics.Observe({3750, 1080, 3840}, 2'000'000'000);
+    metrics.Observe({3750, 1070, 3840}, 3'000'000'000);
+    EXPECT_GT(metrics.mean_jerk(), 0);
+}
+
 TEST(VisionEvaluation, NoGroundTruthIsUnavailableNotPerfectContinuity) {
     PlayerMetrics metrics;
     EXPECT_EQ(metrics.gt_instances(), 0);

@@ -33,6 +33,14 @@ TEST(VisionDirector, BallGuidesSmoothBoundedPoseAtThirtyFramesPerSecond) {
     EXPECT_LE(next.center_x - first.center_x, 150);
 }
 
+TEST(VisionDirector, AcceptsValidObservationAtTimestampZero) {
+    Director director;
+    TrackSet action{0, 0, {}, Track{1, DetectionClass::kBall, {6000, 1100, 20, 20}, 0, 0, 1.0F}};
+    director.Pose(action, 0);
+    const auto pose = director.Pose(action, 33'333'333);
+    EXPECT_GT(pose.center_x, 3750);
+}
+
 TEST(VisionDirector, RefusesObservationsBeyondLookAhead) {
     Director director;
     TrackSet future{

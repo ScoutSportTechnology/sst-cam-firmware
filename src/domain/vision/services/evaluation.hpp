@@ -39,8 +39,13 @@ class PoseMetrics {
    private:
     std::optional<VirtualCameraPose> previous_;
     std::optional<std::uint64_t> previous_ns_;
-    std::optional<double> previous_velocity_;
-    std::optional<double> previous_acceleration_;
+    struct Motion {
+        double x{0};
+        double y{0};
+        double zoom{0};
+    };
+    std::optional<Motion> previous_velocity_;
+    std::optional<Motion> previous_acceleration_;
     double total_jerk_{0};
     std::uint64_t jerk_samples_{0};
 };

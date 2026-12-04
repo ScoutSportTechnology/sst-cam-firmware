@@ -67,15 +67,18 @@ auto PoseMetrics::Observe(VirtualCameraPose pose, std::uint64_t timestamp_ns) ->
     }
     if (previous_ && previous_ns_) {
         const double seconds = static_cast<double>(timestamp_ns - *previous_ns_) / kNsPerSecond;
-        const double displacement =
-            static_cast<double>(pose.center_x - previous_->center_x) / kPanoramaWidth;
-        const double zoom_change =
-            static_cast<double>(pose.crop_width - previous_->crop_width) / kPanoramaWidth;
-        const double velocity = std::hypot(displacement, zoom_change) / seconds;
+        const Motion velocity{(pose.center_x - previous_->center_x) / kPanoramaWidth / seconds,
+                              (pose.center_y - previous_->center_y) / kPanoramaWidth / seconds,
+                              (pose.crop_width - previous_->crop_width) / kPanoramaWidth / seconds};
         if (previous_velocity_) {
-            const double acceleration = (velocity - *previous_velocity_) / seconds;
+            const Motion acceleration{(velocity.x - previous_velocity_->x) / seconds,
+                                      (velocity.y - previous_velocity_->y) / seconds,
+                                      (velocity.zoom - previous_velocity_->zoom) / seconds};
             if (previous_acceleration_) {
-                total_jerk_ += std::abs(acceleration - *previous_acceleration_) / seconds;
+                total_jerk_ += std::hypot(acceleration.x - previous_acceleration_->x,
+                                          acceleration.y - previous_acceleration_->y,
+                                          acceleration.zoom - previous_acceleration_->zoom) /
+                               seconds;
                 ++jerk_samples_;
             }
             previous_acceleration_ = acceleration;

@@ -16,6 +16,7 @@ class Director {
     static constexpr float kDefaultCropWidth = 3840;
     VirtualCameraPose pose_{kDefaultCenterX, kDefaultCenterY, kDefaultCropWidth};
     std::uint64_t previous_output_ns_{0};
+    bool has_previous_output_{false};
 };
 
 }  // namespace sst::vision
