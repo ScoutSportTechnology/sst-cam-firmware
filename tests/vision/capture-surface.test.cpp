@@ -1,13 +1,18 @@
 #include <gtest/gtest.h>
 
+#include <cstdint>
+
 #include "adapters/capture/frame/argus/direct-capture.hpp"
 
 TEST(CaptureSurface, SampleCarriesCudaPitchedPlanesForDetectorCopy) {
+    constexpr int kPitch = 4096;
+    std::uint8_t luma = 0;
+    std::uint8_t chroma = 0;
     sst::capture::argus::Sample sample;
-    sample.luma_plane = reinterpret_cast<void*>(0x1000);
-    sample.chroma_plane = reinterpret_cast<void*>(0x2000);
-    sample.luma_pitch = 4096;
-    sample.chroma_pitch = 4096;
+    sample.luma_plane = &luma;
+    sample.chroma_plane = &chroma;
+    sample.luma_pitch = kPitch;
+    sample.chroma_pitch = kPitch;
     EXPECT_NE(sample.luma_plane, nullptr);
-    EXPECT_EQ(sample.chroma_pitch, 4096);
+    EXPECT_EQ(sample.chroma_pitch, kPitch);
 }

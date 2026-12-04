@@ -7,7 +7,9 @@ namespace sst::vision {
 
 DetectorRunner::DetectorRunner(IDetector& detector, bool deployment_gate)
     : detector_(detector), deployment_gate_(deployment_gate) {
-    if (deployment_gate_) worker_ = std::thread([this] { Work(); });
+    if (deployment_gate_) {
+        worker_ = std::thread([this] { Work(); });
+    }
 }
 
 DetectorRunner::~DetectorRunner() {
@@ -16,15 +18,18 @@ DetectorRunner::~DetectorRunner() {
         stopping_ = true;
     }
     ready_.notify_one();
-    if (worker_.joinable()) worker_.join();
+    if (worker_.joinable()) {
+        worker_.join();
+    }
 }
 
 auto DetectorRunner::Offer(std::uint64_t pair_id, const sst::pipeline::FramePair& pair) -> void {
-    if (!deployment_gate_) return;
+    if (!deployment_gate_) {
+        return;
+    }
     constexpr auto kInterval = std::chrono::nanoseconds(66'666'666);
     std::lock_guard lock(mutex_);
-    if (busy_ || pending_ || stopping_ ||
-        (last_submission_ && pair.pts <= *last_submission_) ||
+    if (busy_ || pending_ || stopping_ || (last_submission_ && pair.pts <= *last_submission_) ||
         (last_submission_ && pair.pts - *last_submission_ < kInterval)) {
         ++skipped_;
         return;
@@ -44,7 +49,12 @@ auto DetectorRunner::Work() -> void {
     while (true) {
         std::unique_lock lock(mutex_);
         ready_.wait(lock, [this] { return stopping_ || pending_.has_value(); });
-        if (stopping_ && !pending_) return;
+        if (stopping_ && !pending_) {
+            return;
+        }
+        if (!pending_) {
+            continue;
+        }
         auto task = std::move(*pending_);
         pending_.reset();
         busy_ = true;

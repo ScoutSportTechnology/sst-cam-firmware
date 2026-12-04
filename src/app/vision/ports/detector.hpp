@@ -15,7 +15,7 @@ class IDetector {
     using Results = std::function<void(DetectionSet)>;
     virtual ~IDetector() = default;
     virtual auto Submit(std::uint64_t pair_id, const sst::pipeline::FramePair& pair) -> bool = 0;
-    virtual auto Skipped() const -> std::uint64_t = 0;
+    [[nodiscard]] virtual auto Skipped() const -> std::uint64_t = 0;
     virtual auto SetResults(Results results) -> void = 0;
 };
 

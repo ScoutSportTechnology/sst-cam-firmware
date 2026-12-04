@@ -28,8 +28,9 @@ constexpr int kWidth = 512;
 constexpr int kHeight = 512;
 constexpr int kBoxes = 300;
 constexpr int kClasses = 91;
-constexpr std::size_t kDetsCount = kBatch * kBoxes * 4;
-constexpr std::size_t kLabelsCount = kBatch * kBoxes * kClasses;
+constexpr int kBlockSize = 16;
+constexpr std::size_t kDetsCount = static_cast<std::size_t>(kBatch) * kBoxes * 4;
+constexpr std::size_t kLabelsCount = static_cast<std::size_t>(kBatch) * kBoxes * kClasses;
 
 // Kept identical to the e2e-spike NV12 nearest-neighbor RGB/Imagenet preparation.
 constexpr const char* kPrepareKernel = R"CUDA(
@@ -71,7 +72,8 @@ void Check(CUresult result, const char* action) {
     if (result != CUDA_SUCCESS) {
         const char* detail = nullptr;
         cuGetErrorString(result, &detail);
-        throw std::runtime_error(std::string(action) + ": " + (detail ? detail : "CUDA error"));
+        throw std::runtime_error(std::string(action) + ": " +
+                                 (detail != nullptr ? detail : "CUDA error"));
     }
 }
 
@@ -82,11 +84,15 @@ void Check(nvrtcResult result, const char* action) {
 }
 
 void Require(bool condition, const std::string& message) {
-    if (!condition) throw std::runtime_error(message);
+    if (!condition) {
+        throw std::runtime_error(message);
+    }
 }
 
-bool HasShape(nvinfer1::Dims shape, std::initializer_list<std::int64_t> expected) {
-    if (shape.nbDims != static_cast<int>(expected.size())) return false;
+auto HasShape(nvinfer1::Dims shape, std::initializer_list<std::int64_t> expected) -> bool {
+    if (shape.nbDims != static_cast<int>(expected.size())) {
+        return false;
+    }
     return std::equal(expected.begin(), expected.end(), shape.d);
 }
 
@@ -126,6 +132,55 @@ struct TensorRtDetector::Impl {
         Require(engine != nullptr, "TensorRT engine incompatible or invalid");
         context.reset(engine->createExecutionContext());
         Require(context != nullptr, "TensorRT execution context unavailable");
+        ValidateTensors();
+        Check(cudaFree(nullptr), "initialize CUDA runtime");
+        Check(cuInit(0), "initialize CUDA driver");
+        nvrtcProgram program = nullptr;
+        Check(nvrtcCreateProgram(&program, kPrepareKernel, "prepare.cu", 0, nullptr, nullptr),
+              "create NVRTC program");
+        std::string ptx;
+        try {
+            const std::array flags = {"--gpu-architecture=compute_87", "--std=c++14"};
+            const auto result =
+                nvrtcCompileProgram(program, static_cast<int>(flags.size()), flags.data());
+            if (result != NVRTC_SUCCESS) {
+                std::size_t log_size = 0;
+                Check(nvrtcGetProgramLogSize(program, &log_size), "NVRTC log size");
+                std::string log(log_size, '\0');
+                Check(nvrtcGetProgramLog(program, log.data()), "NVRTC log");
+                throw std::runtime_error("NVRTC compile: " + log);
+            }
+            std::size_t size = 0;
+            Check(nvrtcGetPTXSize(program, &size), "NVRTC PTX size");
+            ptx.resize(size);
+            Check(nvrtcGetPTX(program, ptx.data()), "NVRTC PTX");
+        } catch (...) {
+            nvrtcDestroyProgram(&program);
+            throw;
+        }
+        Check(nvrtcDestroyProgram(&program), "destroy NVRTC program");
+        Check(cuModuleLoadData(&module, ptx.data()), "load CUDA prepare kernel");
+        Check(cuModuleGetFunction(&prepare, module, "prepare"), "find CUDA prepare kernel");
+        Check(cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking), "create detector stream");
+        Check(cudaMalloc(&input,
+                         static_cast<std::size_t>(kBatch) * 3 * kWidth * kHeight * sizeof(float)),
+              "allocate input");
+        Check(cudaMalloc(&dets, kDetsCount * sizeof(float)), "allocate dets");
+        Check(cudaMalloc(&labels, kLabelsCount * sizeof(float)), "allocate labels");
+        for (int i = 0; i < engine->getNbIOTensors(); ++i) {
+            const char* name = engine->getIOTensorName(i);
+            void* address = nullptr;
+            if (engine->getTensorIOMode(name) == nvinfer1::TensorIOMode::kINPUT) {
+                address = input;
+            } else {
+                address = std::string(name) == "dets" ? dets : labels;
+            }
+            Require(context->setTensorAddress(name, address),
+                    std::string("cannot bind TensorRT tensor: ") + name);
+        }
+    }
+
+    void ValidateTensors() const {
         Require(engine->getNbIOTensors() == 3,
                 "TensorRT engine requires one input and two outputs");
         int inputs = 0;
@@ -156,80 +211,59 @@ struct TensorRtDetector::Impl {
             const char* name = engine->getIOTensorName(i);
             const bool is_input = engine->getTensorIOMode(name) == nvinfer1::TensorIOMode::kINPUT;
             const auto shape = context->getTensorShape(name);
-            const bool valid_shape = is_input ? HasShape(shape, {2, 3, 512, 512})
-                                     : std::string(name) == "dets" ? HasShape(shape, {2, 300, 4})
-                                                                   : HasShape(shape, {2, 300, 91});
-            Require(valid_shape, std::string("TensorRT tensor shape mismatch: ") + name);
-        }
-        Check(cudaFree(nullptr), "initialize CUDA runtime");
-        Check(cuInit(0), "initialize CUDA driver");
-        nvrtcProgram program = nullptr;
-        Check(nvrtcCreateProgram(&program, kPrepareKernel, "prepare.cu", 0, nullptr, nullptr),
-              "create NVRTC program");
-        std::string ptx;
-        try {
-            const char* flags[] = {"--gpu-architecture=compute_87", "--std=c++14"};
-            const auto result = nvrtcCompileProgram(program, 2, flags);
-            if (result != NVRTC_SUCCESS) {
-                std::size_t log_size = 0;
-                Check(nvrtcGetProgramLogSize(program, &log_size), "NVRTC log size");
-                std::string log(log_size, '\0');
-                Check(nvrtcGetProgramLog(program, log.data()), "NVRTC log");
-                throw std::runtime_error("NVRTC compile: " + log);
-            }
-            std::size_t size = 0;
-            Check(nvrtcGetPTXSize(program, &size), "NVRTC PTX size");
-            ptx.resize(size);
-            Check(nvrtcGetPTX(program, ptx.data()), "NVRTC PTX");
-        } catch (...) {
-            nvrtcDestroyProgram(&program);
-            throw;
-        }
-        Check(nvrtcDestroyProgram(&program), "destroy NVRTC program");
-        Check(cuModuleLoadData(&module, ptx.data()), "load CUDA prepare kernel");
-        Check(cuModuleGetFunction(&prepare, module, "prepare"), "find CUDA prepare kernel");
-        Check(cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking), "create detector stream");
-        Check(cudaMalloc(&input, kBatch * 3 * kWidth * kHeight * sizeof(float)), "allocate input");
-        Check(cudaMalloc(&dets, kDetsCount * sizeof(float)), "allocate dets");
-        Check(cudaMalloc(&labels, kLabelsCount * sizeof(float)), "allocate labels");
-        for (int i = 0; i < engine->getNbIOTensors(); ++i) {
-            const char* name = engine->getIOTensorName(i);
-            void* address = nullptr;
-            if (engine->getTensorIOMode(name) == nvinfer1::TensorIOMode::kINPUT) {
-                address = input;
+            bool valid_shape = false;
+            if (is_input) {
+                valid_shape = HasShape(shape, {kBatch, 3, kHeight, kWidth});
+            } else if (std::string(name) == "dets") {
+                valid_shape = HasShape(shape, {kBatch, kBoxes, 4});
             } else {
-                address = std::string(name) == "dets" ? dets : labels;
+                valid_shape = HasShape(shape, {kBatch, kBoxes, kClasses});
             }
-            Require(context->setTensorAddress(name, address),
-                    std::string("cannot bind TensorRT tensor: ") + name);
+            Require(valid_shape, std::string("TensorRT tensor shape mismatch: ") + name);
         }
     }
 
     ~Impl() { Cleanup(); }
 
     void Cleanup() {
-        if (stream && cudaStreamSynchronize(stream) != cudaSuccess) std::terminate();
+        if (stream != nullptr && cudaStreamSynchronize(stream) != cudaSuccess) {
+            std::terminate();
+        }
         context.reset();
-        if (labels) cudaFree(labels);
-        if (dets) cudaFree(dets);
-        if (input) cudaFree(input);
-        if (stream) cudaStreamDestroy(stream);
-        if (module) cuModuleUnload(module);
+        if (labels != nullptr) {
+            cudaFree(labels);
+        }
+        if (dets != nullptr) {
+            cudaFree(dets);
+        }
+        if (input != nullptr) {
+            cudaFree(input);
+        }
+        if (stream != nullptr) {
+            cudaStreamDestroy(stream);
+        }
+        if (module != nullptr) {
+            cuModuleUnload(module);
+        }
     }
 
     void Prepare(const sst::capture::VideoSurface& surface, int batch) {
-        const void* y = surface.luma;
-        const void* uv = surface.chroma;
-        int py = surface.luma_pitch;
-        int puv = surface.chroma_pitch;
+        const void* luma = surface.luma;
+        const void* chroma = surface.chroma;
+        int luma_pitch = surface.luma_pitch;
+        int chroma_pitch = surface.chroma_pitch;
         int width = static_cast<int>(surface.geometry.width);
         int height = static_cast<int>(surface.geometry.height);
         int target_width = kWidth;
         int target_height = kHeight;
-        void* args[] = {&y,      &uv,    &py,           &puv,           &width,
-                        &height, &input, &target_width, &target_height, &batch};
-        Check(cuLaunchKernel(prepare, (kWidth + 15) / 16, (kHeight + 15) / 16, 1, 16, 16, 1, 0,
-                             reinterpret_cast<CUstream>(stream), args, nullptr),
+        std::array args = {reinterpret_cast<void*>(&luma),     reinterpret_cast<void*>(&chroma),
+                           static_cast<void*>(&luma_pitch),    static_cast<void*>(&chroma_pitch),
+                           static_cast<void*>(&width),         static_cast<void*>(&height),
+                           reinterpret_cast<void*>(&input),    static_cast<void*>(&target_width),
+                           static_cast<void*>(&target_height), static_cast<void*>(&batch)};
+        Check(cuLaunchKernel(prepare, (kWidth + kBlockSize - 1) / kBlockSize,
+                             (kHeight + kBlockSize - 1) / kBlockSize, 1, kBlockSize, kBlockSize, 1,
+                             0, reinterpret_cast<CUstream>(stream), args.data(), nullptr),
               "launch CUDA prepare kernel");
     }
 };
@@ -242,8 +276,8 @@ auto TensorRtDetector::Submit(std::uint64_t pair_id, const sst::pipeline::FrameP
     const auto valid = [](const sst::capture::VideoSurface& surface) {
         const auto width = surface.geometry.width;
         const auto height = surface.geometry.height;
-        return surface.luma && surface.chroma && width > 0 && (width % 2) == 0 && height > 0 &&
-               (height % 2) == 0 &&
+        return surface.luma != nullptr && surface.chroma != nullptr && width > 0 &&
+               (width % 2) == 0 && height > 0 && (height % 2) == 0 &&
                width <= static_cast<unsigned>(std::numeric_limits<int>::max()) &&
                height <= static_cast<unsigned>(std::numeric_limits<int>::max()) &&
                surface.luma_pitch >= static_cast<int>(width) &&
@@ -272,7 +306,9 @@ auto TensorRtDetector::Submit(std::uint64_t pair_id, const sst::pipeline::FrameP
     } catch (...) {
         // Do not release borrowed surfaces while a failed stream still reads them.
         const auto status = cudaDeviceSynchronize();
-        if (status != cudaSuccess) std::terminate();
+        if (status != cudaSuccess) {
+            std::terminate();
+        }
         throw;
     }
     auto set =
@@ -282,7 +318,9 @@ auto TensorRtDetector::Submit(std::uint64_t pair_id, const sst::pipeline::FrameP
     set.inference_latency_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
                                    std::chrono::steady_clock::now() - start)
                                    .count();
-    if (results_) results_(std::move(set));
+    if (results_) {
+        results_(std::move(set));
+    }
     return true;
 }
 

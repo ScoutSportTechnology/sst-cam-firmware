@@ -1,12 +1,12 @@
 #pragma once
 
 #include <chrono>
-#include <cstdint>
-#include <optional>
-#include <functional>
-#include <thread>
-#include <mutex>
 #include <condition_variable>
+#include <cstdint>
+#include <functional>
+#include <mutex>
+#include <optional>
+#include <thread>
 #include <utility>
 
 #include "app/vision/ports/detector.hpp"

@@ -16,8 +16,8 @@ auto LoadTensorRtDetector(const std::string& engine_path) -> std::shared_ptr<IDe
     if (library == nullptr) {
         throw std::runtime_error(std::string("TensorRT adapter unavailable: ") + dlerror());
     }
-    auto* create = reinterpret_cast<IDetector* (*)(const char*)>(
-        dlsym(library, "CreateTensorRtDetector"));
+    auto* create =
+        reinterpret_cast<IDetector* (*)(const char*)>(dlsym(library, "CreateTensorRtDetector"));
     if (create == nullptr) {
         dlclose(library);
         throw std::runtime_error("TensorRT adapter factory unavailable");

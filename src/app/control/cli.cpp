@@ -57,6 +57,36 @@ auto ParseDiagnosticTarget(CliResult& result) -> bool {
     return true;
 }
 
+auto ParseDetectorDiagnostic(CliResult& result) -> CliResult {
+    const char* gate = std::getenv("SST_ENABLE_VISION_DETECTOR");
+    const char* engine = std::getenv("SST_DETECTOR_ENGINE");
+    if (gate == nullptr || std::string(gate) != "1" || engine == nullptr || *engine == '\0') {
+        result.action = CliAction::kError;
+        result.error =
+            "sst_cam_firmware: detector diagnostic requires SST_ENABLE_VISION_DETECTOR=1 and "
+            "SST_DETECTOR_ENGINE\n";
+        result.exit_code = 2;
+        return result;
+    }
+    const char* seconds = std::getenv("SST_DETECTOR_SECONDS");
+    if (seconds != nullptr) {
+        const std::string value(seconds);
+        int parsed = 0;
+        const auto [end, error] =
+            std::from_chars(value.data(), value.data() + value.size(), parsed);
+        if (error != std::errc{} || end != value.data() + value.size() || parsed < 1 ||
+            parsed > kDefaultDiagnosticSeconds) {
+            result.action = CliAction::kError;
+            result.error = "sst_cam_firmware: detector seconds must be 1..600\n";
+            result.exit_code = 2;
+            return result;
+        }
+        result.diagnostic_seconds = parsed;
+    }
+    result.action = CliAction::kDetectorDiagnostic;
+    return result;
+}
+
 }  // namespace
 
 auto ParseArgs(int argc, char** argv, const std::string& version,
@@ -69,30 +99,7 @@ auto ParseArgs(int argc, char** argv, const std::string& version,
     }
 
     if (argc == 2 && std::string(argv[1]) == "--detector-diagnostic") {
-        const char* gate = std::getenv("SST_ENABLE_VISION_DETECTOR");
-        const char* engine = std::getenv("SST_DETECTOR_ENGINE");
-        if (gate == nullptr || std::string(gate) != "1" || engine == nullptr || *engine == '\0') {
-            result.action = CliAction::kError;
-            result.error = "sst_cam_firmware: detector diagnostic requires SST_ENABLE_VISION_DETECTOR=1 and SST_DETECTOR_ENGINE\n";
-            result.exit_code = 2;
-            return result;
-        }
-        const char* seconds = std::getenv("SST_DETECTOR_SECONDS");
-        if (seconds != nullptr) {
-            const std::string value(seconds);
-            int parsed = 0;
-            const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), parsed);
-            if (error != std::errc{} || end != value.data() + value.size() || parsed < 1 ||
-                parsed > kDefaultDiagnosticSeconds) {
-                result.action = CliAction::kError;
-                result.error = "sst_cam_firmware: detector seconds must be 1..600\n";
-                result.exit_code = 2;
-                return result;
-            }
-            result.diagnostic_seconds = parsed;
-        }
-        result.action = CliAction::kDetectorDiagnostic;
-        return result;
+        return ParseDetectorDiagnostic(result);
     }
     if (argc == 2 && std::string(argv[1]) == "--capture-diagnostic") {
         const char* gate = std::getenv("SST_ENABLE_ARGUS_DIAGNOSTIC");

@@ -1,8 +1,7 @@
 #include "adapters/vision/replay-detector.hpp"
 
-#include <nlohmann/json.hpp>
-
 #include <cmath>
+#include <nlohmann/json.hpp>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -14,15 +13,27 @@ constexpr int kWidth = 3840;
 constexpr int kHeight = 2160;
 
 auto ParseClass(const std::string& value) -> DetectionClass {
-    if (value == "person") return DetectionClass::kPerson;
-    if (value == "ball") return DetectionClass::kBall;
+    if (value == "person") {
+        return DetectionClass::kPerson;
+    }
+    if (value == "ball") {
+        return DetectionClass::kBall;
+    }
     throw std::invalid_argument("unsupported detection class: " + value);
 }
 auto ParseRole(const std::string& value) -> DetectionRole {
-    if (value == "unknown") return DetectionRole::kUnknown;
-    if (value == "player") return DetectionRole::kPlayer;
-    if (value == "goalkeeper") return DetectionRole::kGoalkeeper;
-    if (value == "referee") return DetectionRole::kReferee;
+    if (value == "unknown") {
+        return DetectionRole::kUnknown;
+    }
+    if (value == "player") {
+        return DetectionRole::kPlayer;
+    }
+    if (value == "goalkeeper") {
+        return DetectionRole::kGoalkeeper;
+    }
+    if (value == "referee") {
+        return DetectionRole::kReferee;
+    }
     throw std::invalid_argument("unsupported detection role: " + value);
 }
 }  // namespace
@@ -30,7 +41,9 @@ auto ParseRole(const std::string& value) -> DetectionRole {
 ReplayDetector::ReplayDetector(std::istream& input) {
     try {
         std::string line;
-        if (!std::getline(input, line)) throw std::invalid_argument("missing replay header");
+        if (!std::getline(input, line)) {
+            throw std::invalid_argument("missing replay header");
+        }
         const auto header = json::parse(line);
         if (header.at("schema_version") != 1 || !header.at("source").is_string() ||
             !header.at("params").is_object() || !header.at("cameras").is_array() ||
@@ -46,10 +59,11 @@ ReplayDetector::ReplayDetector(std::istream& input) {
         }
         while (std::getline(input, line)) {
             const auto record = json::parse(line);
-            DetectionSet set{.pair_id = record.at("pair_id").get<std::uint64_t>(),
-                             .sensor_timestamp_ns = record.at("sensor_timestamp_ns").get<std::uint64_t>(),
-                             .source_id = record.at("source_id").get<std::string>(),
-                             .inference_latency_ns = record.at("inference_latency_ns").get<std::uint64_t>()};
+            DetectionSet set{
+                .pair_id = record.at("pair_id").get<std::uint64_t>(),
+                .sensor_timestamp_ns = record.at("sensor_timestamp_ns").get<std::uint64_t>(),
+                .source_id = record.at("source_id").get<std::string>(),
+                .inference_latency_ns = record.at("inference_latency_ns").get<std::uint64_t>()};
             if (set.source_id != header.at("source").get<std::string>()) {
                 throw std::invalid_argument("replay source mismatch");
             }
@@ -62,12 +76,13 @@ ReplayDetector::ReplayDetector(std::istream& input) {
                                     .box = {box.at("x").get<float>(), box.at("y").get<float>(),
                                             box.at("w").get<float>(), box.at("h").get<float>()},
                                     .confidence = item.at("confidence").get<float>()};
-                const auto& b = detection.box;
-                if (camera < 0 || camera > 1 || !std::isfinite(b.x) || !std::isfinite(b.y) ||
-                    !std::isfinite(b.w) || !std::isfinite(b.h) || b.x < 0 || b.y < 0 ||
-                    b.w <= 0 || b.h <= 0 || b.x + b.w > kWidth || b.y + b.h > kHeight ||
-                    !std::isfinite(detection.confidence) || detection.confidence < 0 ||
-                    detection.confidence > 1) {
+                const auto& bounds = detection.box;
+                if (camera < 0 || camera > 1 || !std::isfinite(bounds.x) ||
+                    !std::isfinite(bounds.y) || !std::isfinite(bounds.w) ||
+                    !std::isfinite(bounds.h) || bounds.x < 0 || bounds.y < 0 || bounds.w <= 0 ||
+                    bounds.h <= 0 || bounds.x + bounds.w > kWidth ||
+                    bounds.y + bounds.h > kHeight || !std::isfinite(detection.confidence) ||
+                    detection.confidence < 0 || detection.confidence > 1) {
                     throw std::invalid_argument("invalid replay detection geometry or confidence");
                 }
                 set.detections.push_back(detection);
@@ -81,16 +96,18 @@ ReplayDetector::ReplayDetector(std::istream& input) {
     }
 }
 
-auto ReplayDetector::Submit(std::uint64_t pair_id, const sst::pipeline::FramePair& /*pair*/)
-    -> bool {
-    auto it = sets_.find(pair_id);
-    if (it == sets_.end()) {
+auto ReplayDetector::Submit(std::uint64_t pair_id,
+                            const sst::pipeline::FramePair& /*pair*/) -> bool {
+    auto found = sets_.find(pair_id);
+    if (found == sets_.end()) {
         ++skipped_;
         return false;
     }
-    auto set = std::move(it->second);
-    sets_.erase(it);
-    if (results_) results_(std::move(set));
+    auto set = std::move(found->second);
+    sets_.erase(found);
+    if (results_) {
+        results_(std::move(set));
+    }
     return true;
 }
 

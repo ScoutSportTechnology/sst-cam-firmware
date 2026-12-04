@@ -2,32 +2,38 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <array>
-#include <chrono>
+#include <cstddef>
 #include <limits>
 
 TEST(TensorRtDetector, DecodesPersonLogitsIntoClippedCameraPixelBoxes) {
-    std::array<float, 2 * 300 * 4> dets{};
-    std::array<float, 2 * 300 * 91> labels{};
-    labels.fill(-10.0f);
-    dets[0] = .5f;
-    dets[1] = .5f;
-    dets[2] = .25f;
-    dets[3] = .5f;
-    labels[0] = 0.0f;  // Sigmoid(0) is exactly the inclusive .5 threshold.
-    constexpr int kSecond = 300;
-    dets[kSecond * 4] = .95f;
-    dets[kSecond * 4 + 1] = .1f;
-    dets[kSecond * 4 + 2] = .2f;
-    dets[kSecond * 4 + 3] = .4f;
-    labels[kSecond * 91] = 2.0f;
-    dets[4] = .5f;
-    dets[5] = .5f;
-    dets[6] = .2f;
-    dets[7] = .2f;
-    labels[91] = -0.1f;
-    dets[8] = std::numeric_limits<float>::quiet_NaN();
-    labels[182] = 3.0f;
+    constexpr std::size_t kCameraCount = 2;
+    constexpr std::size_t kQueriesPerCamera = 300;
+    constexpr std::size_t kBoxStride = 4;
+    constexpr std::size_t kClassCount = 91;
+    constexpr std::size_t kSecondCameraQuery = kQueriesPerCamera;
+    constexpr std::size_t kRejectedQuery = 1;
+    constexpr std::size_t kNanQuery = 2;
+    constexpr std::array<float, kBoxStride> kFirstBox{0.5F, 0.5F, 0.25F, 0.5F};
+    constexpr std::array<float, kBoxStride> kClippedBox{0.95F, 0.1F, 0.2F, 0.4F};
+    constexpr std::array<float, kBoxStride> kRejectedBox{0.5F, 0.5F, 0.2F, 0.2F};
+    constexpr float kLowLogit = -10.0F;
+    constexpr float kClippedLogit = 2.0F;
+    constexpr float kRejectedLogit = -0.1F;
+    constexpr float kNanLogit = 3.0F;
+    std::array<float, kCameraCount * kQueriesPerCamera * kBoxStride> dets{};
+    std::array<float, kCameraCount * kQueriesPerCamera * kClassCount> labels{};
+    labels.fill(kLowLogit);
+    std::copy(kFirstBox.begin(), kFirstBox.end(), dets.begin());
+    labels[0] = 0.0F;  // Sigmoid(0) is exactly the inclusive .5 threshold.
+    std::copy(kClippedBox.begin(), kClippedBox.end(),
+              dets.begin() + kSecondCameraQuery * kBoxStride);
+    labels[kSecondCameraQuery * kClassCount] = kClippedLogit;
+    std::copy(kRejectedBox.begin(), kRejectedBox.end(), dets.begin() + kRejectedQuery * kBoxStride);
+    labels[kRejectedQuery * kClassCount] = kRejectedLogit;
+    dets[kNanQuery * kBoxStride] = std::numeric_limits<float>::quiet_NaN();
+    labels[kNanQuery * kClassCount] = kNanLogit;
 
     const auto result = sst::vision::TensorRtDetector::Decode(17, 1234, 100, 50, dets, labels);
     ASSERT_EQ(result.detections.size(), 2);
@@ -38,15 +44,15 @@ TEST(TensorRtDetector, DecodesPersonLogitsIntoClippedCameraPixelBoxes) {
     EXPECT_EQ(first.camera, 0);
     EXPECT_EQ(first.kind, sst::vision::DetectionClass::kPerson);
     EXPECT_EQ(first.role, sst::vision::DetectionRole::kUnknown);
-    EXPECT_FLOAT_EQ(first.confidence, .5f);
-    EXPECT_FLOAT_EQ(first.box.x, 37.5f);
-    EXPECT_FLOAT_EQ(first.box.y, 12.5f);
-    EXPECT_FLOAT_EQ(first.box.w, 25.0f);
-    EXPECT_FLOAT_EQ(first.box.h, 25.0f);
+    EXPECT_FLOAT_EQ(first.confidence, 0.5F);
+    EXPECT_FLOAT_EQ(first.box.x, 37.5F);
+    EXPECT_FLOAT_EQ(first.box.y, 12.5F);
+    EXPECT_FLOAT_EQ(first.box.w, 25.0F);
+    EXPECT_FLOAT_EQ(first.box.h, 25.0F);
     const auto& second = result.detections[1];
     EXPECT_EQ(second.camera, 1);
-    EXPECT_FLOAT_EQ(second.box.x, 85.0f);
-    EXPECT_FLOAT_EQ(second.box.y, 0.0f);
-    EXPECT_FLOAT_EQ(second.box.w, 15.0f);
-    EXPECT_FLOAT_EQ(second.box.h, 15.0f);
+    EXPECT_FLOAT_EQ(second.box.x, 85.0F);
+    EXPECT_FLOAT_EQ(second.box.y, 0.0F);
+    EXPECT_FLOAT_EQ(second.box.w, 15.0F);
+    EXPECT_FLOAT_EQ(second.box.h, 15.0F);
 }

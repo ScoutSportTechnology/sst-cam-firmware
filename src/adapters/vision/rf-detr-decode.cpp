@@ -1,14 +1,19 @@
-#include "adapters/vision/tensorrt-detector.hpp"
-
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
 
+#include "adapters/vision/tensorrt-detector.hpp"
+
 namespace sst::vision {
 
-auto TensorRtDetector::Decode(std::uint64_t pair_id, std::uint64_t sensor_timestamp_ns, int width,
-                              int height, std::span<const float> dets,
-                              std::span<const float> labels) -> DetectionSet {
+auto TensorRtDetector::Decode(
+    std::uint64_t pair_id,  // NOLINT(bugprone-easily-swappable-parameters): matches published pair
+                            // ID and sensor PTS contract.
+    std::uint64_t sensor_timestamp_ns,  // NOLINT(bugprone-easily-swappable-parameters): pair ID and
+                                        // sensor PTS are defined by the wire contract.
+    int width,                          // NOLINT(bugprone-easily-swappable-parameters): public
+                                        // pixel geometry is width then height.
+    int height, std::span<const float> dets, std::span<const float> labels) -> DetectionSet {
     constexpr std::size_t kBatch = 2;
     constexpr std::size_t kBoxes = 300;
     constexpr std::size_t kClasses = 91;
@@ -25,19 +30,30 @@ auto TensorRtDetector::Decode(std::uint64_t pair_id, std::uint64_t sensor_timest
         for (std::size_t box = 0; box < kBoxes; ++box) {
             const auto index = camera * kBoxes + box;
             const float logit = labels[index * kClasses];
-            if (!std::isfinite(logit) || logit < 0) continue;
+            if (!std::isfinite(logit) || logit < 0) {
+                continue;
+            }
             const float confidence = 1.0F / (1.0F + std::exp(-logit));
             const float* coords = dets.data() + index * 4;
-            if (!std::all_of(coords, coords + 4, [](float v) { return std::isfinite(v); }) ||
+            if (!std::all_of(coords, coords + 4,
+                             [](float value) { return std::isfinite(value); }) ||
                 coords[0] < 0 || coords[0] > 1 || coords[1] < 0 || coords[1] > 1 ||
-                coords[2] <= 0 || coords[2] > 1 || coords[3] <= 0 || coords[3] > 1) continue;
-            const float fw = static_cast<float>(width);
-            const float fh = static_cast<float>(height);
-            const float left = std::clamp((coords[0] - coords[2] / 2) * fw, 0.F, fw);
-            const float top = std::clamp((coords[1] - coords[3] / 2) * fh, 0.F, fh);
-            const float right = std::clamp((coords[0] + coords[2] / 2) * fw, 0.F, fw);
-            const float bottom = std::clamp((coords[1] + coords[3] / 2) * fh, 0.F, fh);
-            if (right <= left || bottom <= top) continue;
+                coords[2] <= 0 || coords[2] > 1 || coords[3] <= 0 || coords[3] > 1) {
+                continue;
+            }
+            const auto pixel_width = static_cast<float>(width);
+            const auto pixel_height = static_cast<float>(height);
+            const float left =
+                std::clamp((coords[0] - coords[2] / 2) * pixel_width, 0.F, pixel_width);
+            const float top =
+                std::clamp((coords[1] - coords[3] / 2) * pixel_height, 0.F, pixel_height);
+            const float right =
+                std::clamp((coords[0] + coords[2] / 2) * pixel_width, 0.F, pixel_width);
+            const float bottom =
+                std::clamp((coords[1] + coords[3] / 2) * pixel_height, 0.F, pixel_height);
+            if (right <= left || bottom <= top) {
+                continue;
+            }
             set.detections.push_back({.camera = static_cast<std::uint16_t>(camera),
                                       .kind = DetectionClass::kPerson,
                                       .role = DetectionRole::kUnknown,

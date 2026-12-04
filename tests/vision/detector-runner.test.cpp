@@ -1,24 +1,24 @@
+#include "app/vision/services/detector-runner.hpp"
+
 #include <gtest/gtest.h>
 
 #include <chrono>
-#include <cstdint>
-#include <vector>
-#include <mutex>
 #include <condition_variable>
-
-#include "app/vision/services/detector-runner.hpp"
+#include <cstdint>
+#include <mutex>
+#include <vector>
 
 namespace {
 class CountingDetector : public sst::vision::IDetector {
    public:
-    auto Submit(std::uint64_t id, const sst::pipeline::FramePair& pair) -> bool override {
+    auto Submit(std::uint64_t pair_id, const sst::pipeline::FramePair& pair) -> bool override {
         std::lock_guard lock(mutex);
-        ids.push_back(id);
+        ids.push_back(pair_id);
         timestamps.push_back(pair.pts.count());
         changed.notify_all();
         return true;
     }
-    auto Skipped() const -> std::uint64_t override { return 0; }
+    [[nodiscard]] auto Skipped() const -> std::uint64_t override { return 0; }
     auto SetResults(Results /*results*/) -> void override {}
     std::vector<std::uint64_t> ids;
     std::vector<std::int64_t> timestamps;
@@ -28,12 +28,14 @@ class CountingDetector : public sst::vision::IDetector {
 }  // namespace
 
 TEST(DetectorRunner, SamplesEveryOtherThirtyFpsPairAtFifteenHertz) {
+    constexpr std::uint64_t kFrameCount = 30;
+    constexpr std::uint64_t kFrameIntervalNs = 33333333;
     CountingDetector detector;
     sst::vision::DetectorRunner runner(detector, true);
-    for (std::uint64_t id = 0; id < 30; ++id) {
+    for (std::uint64_t pair_id = 0; pair_id < kFrameCount; ++pair_id) {
         sst::pipeline::FramePair pair;
-        pair.pts = std::chrono::nanoseconds(id * 33333333);
-        runner.Offer(id, pair);
+        pair.pts = std::chrono::nanoseconds(pair_id * kFrameIntervalNs);
+        runner.Offer(pair_id, pair);
     }
     std::unique_lock lock(detector.mutex);
     ASSERT_TRUE(detector.changed.wait_for(lock, std::chrono::seconds(2),

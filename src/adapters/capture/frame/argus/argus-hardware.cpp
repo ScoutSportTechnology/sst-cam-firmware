@@ -330,22 +330,23 @@ class ArgusHardware final : public Hardware {
             throw std::runtime_error("Argus buffer slot mismatch");
         }
         const auto wb_gains = metadata->getAwbGains();
-        return Sample{.slot = index,
-                      .capture_id = metadata->getCaptureId(),
-                      .request_id = metadata->getClientData(),
-                      .timestamp_ns = metadata->getSensorTimestamp(),
-                      .luma_plane = frame.frame.pPitch[0],
-                      .chroma_plane = frame.frame.pPitch[1],
-                      .luma_pitch = static_cast<int>(slot->surface->surfaceList[0].planeParams.pitch[0]),
-                      .chroma_pitch = static_cast<int>(slot->surface->surfaceList[0].planeParams.pitch[1]),
-                      .luma = luma,
-                      .red = red,
-                      .blue = blue,
-                      .exposure_ns = metadata->getSensorExposureTime(),
-                      .analog_gain = metadata->getSensorAnalogGain(),
-                      .isp_gain = metadata->getIspDigitalGain(),
-                      .wb_red = wb_gains.r(),
-                      .wb_blue = wb_gains.b()};
+        return Sample{
+            .slot = index,
+            .capture_id = metadata->getCaptureId(),
+            .request_id = metadata->getClientData(),
+            .timestamp_ns = metadata->getSensorTimestamp(),
+            .luma_plane = frame.frame.pPitch[0],
+            .chroma_plane = frame.frame.pPitch[1],
+            .luma_pitch = static_cast<int>(slot->surface->surfaceList[0].planeParams.pitch[0]),
+            .chroma_pitch = static_cast<int>(slot->surface->surfaceList[0].planeParams.pitch[1]),
+            .luma = luma,
+            .red = red,
+            .blue = blue,
+            .exposure_ns = metadata->getSensorExposureTime(),
+            .analog_gain = metadata->getSensorAnalogGain(),
+            .isp_gain = metadata->getIspDigitalGain(),
+            .wb_red = wb_gains.r(),
+            .wb_blue = wb_gains.b()};
     }
     auto Release(std::pair<int, int> camera_slot) -> void override {
         const auto [camera_index, slot] = camera_slot;
