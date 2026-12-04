@@ -38,8 +38,9 @@ class Tracker {
     auto MatchPass(std::vector<State>& states, const std::vector<ProjectedDetection>& projected,
                    AssociationContext context, float threshold, std::vector<bool>& matched,
                    std::vector<DetectionBox>& accepted) -> void;
-    [[nodiscard]] auto Nearest(const std::vector<State>& states, const std::vector<bool>& matched,
-                 const DetectionBox& box, AssociationContext context) const -> std::size_t;
+    [[nodiscard]] static auto Nearest(const std::vector<State>& states,
+                                      const std::vector<bool>& matched, const DetectionBox& box,
+                                      AssociationContext context) -> std::size_t;
 
     const ICameraGeometry& geometry_;
     std::vector<State> persons_;

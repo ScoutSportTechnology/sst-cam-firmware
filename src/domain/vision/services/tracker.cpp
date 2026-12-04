@@ -136,7 +136,7 @@ auto Tracker::MatchPass(std::vector<State>& states,
 }
 
 auto Tracker::Nearest(const std::vector<State>& states, const std::vector<bool>& matched,
-                      const DetectionBox& box, AssociationContext context) const -> std::size_t {
+                      const DetectionBox& box, AssociationContext context) -> std::size_t {
     std::size_t best = states.size();
     float distance = context.max_distance;
     for (std::size_t index = 0; index < states.size(); ++index) {
