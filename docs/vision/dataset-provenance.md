@@ -33,3 +33,23 @@ Frames **0, 10, …, 100** for each clip (11 samples spanning 4.0 s, 400 ms apar
 | 118575 | 215 | 45 | 1.532, 1.125, 1.286, 1.297, 1.146, 1.112, 1.141, 1.223, 1.139, 1.133, 1.187 | 1.146 | 1,051,744 |
 
 These are **offline CPU replay measurements**, not real-time frame throughput or tracker accuracy. Per-frame `inference_latency_ns` is in each JSONL record; process timing files remain outside Git alongside replays.
+
+### 60-second, 15 Hz replay and CPU tiling comparison (2026-12-04)
+
+The new window uses all 900 unique indices `floor(n × 25 / 15)` for `n=0..899`, from frame 0 through 1498 (59.92 s at 25 fps); frame timestamps remain the **original** `frame × 40,000,000 ns`, not synthetic uniform 15 Hz timestamps. This makes the intervals alternate between 40 ms and 80 ms. Both matches use the identical indices for GT, oracle, seeded noise (5/15/30% misses, seed 42, 5-pixel jitter, one false positive per camera per frame), and untiled RF; the paired GT sidecars and replays are stored only in `/root/setup/vision-p2-tracker/replays-v2/` to preserve the older 11-frame sparse results. The media and any derived frames/replays are covered by the **CC BY 4.0 attribution and transformation notice above**; do not commit them.
+
+```sh
+for match in 117093 118575; do
+  python3 tools/vision/replays.py --match "$match" --mode oracle --rate 15 --seconds 60 --output-dir /root/setup/vision-p2-tracker/replays-v2
+  for miss in 0.05 0.15 0.3; do
+    python3 tools/vision/replays.py --match "$match" --mode noisy --rate 15 --seconds 60 --seed 42 --miss-rate "$miss" --output-dir /root/setup/vision-p2-tracker/replays-v2
+  done
+  /usr/bin/time -v -o "/root/setup/vision-p2-tracker/replays-v2/${match}-rf-f0-n900-r15hz.time" \
+    /root/setup/vision/.venv/bin/python tools/vision/replays.py --match "$match" --mode rf --rate 15 --seconds 60 --output-dir /root/setup/vision-p2-tracker/replays-v2
+  # Compare against the *same* first 30 of those frame indices (2 s at 15 Hz).
+  /usr/bin/time -v -o "/root/setup/vision-p2-tracker/replays-v2/${match}-rf-tiled2-f0-n30-r15hz.time" \
+    /root/setup/vision/.venv/bin/python tools/vision/replays.py --match "$match" --mode rf --rate 15 --seconds 2 --tiles 2 --output-dir /root/setup/vision-p2-tracker/replays-v2
+done
+```
+
+`--rate` and `--seconds` select frames by integer arithmetic; legacy `--start/--count/--stride` still works, and `--rate` cannot mix with `--count` or `--stride`. Output names distinguish `r15hz` from historical `s10` and `rf-tiled2` from `rf`. CPU tiled input splits each 3840×2160 virtual camera into two overlapping horizontal strips, `[0,2176)` and `[1664,3840)`, with 512 pixels of overlap; each strip is inferred independently by the **same checkpoint and confidence threshold** as untiled. Tile-local boxes are clipped to their strip and translated to camera coordinates, then same-camera, same-class seam duplicates with intersection-over-union ≥0.7 are suppressed by descending confidence. The two camera views themselves overlap; detections across different cameras are **not** deduplicated. Tiling is only a CPU input comparison, not a change to the production detector or a claim of 15 Hz real-time throughput. Person recall comparisons must use identical selected frames, match each GT person at most once **per camera** at IoU ≥0.5, and report unmatched detections as false positives; ball GT does not exist here. The 30-frame tiled subset cannot establish 900-frame tiled performance or match-wide accuracy.

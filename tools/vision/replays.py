@@ -6,6 +6,7 @@ import json
 import math
 from pathlib import Path
 import random
+import sys
 import time
 
 PANORAMA_WIDTH = 4096
@@ -137,22 +138,58 @@ def generate_noisy(mot_path, match, frames, output, *, seed, miss_rate=0.15,
             write_line(stream, record(frame, "noisy", detections))
 
 
-def rf_detections(predictions, camera):
-    """Adapt Supervision Detections: pretrained COCO uses sparse 1/37 IDs."""
+def rational_frames(start, seconds, rate):
+    if start < 0 or seconds < 1 or rate < 1 or rate > 25:
+        raise ValueError("start must be nonnegative; seconds and rate must be positive, rate <= 25")
+    return [start + n * 25 // rate for n in range(seconds * rate)]
+
+
+def tile_ranges(tiles):
+    if tiles == 2:
+        return [(0, 2176), (1664, CAMERA_WIDTH)]
+    if tiles == 3:
+        return [(0, 1536), (1152, 2688), (2304, CAMERA_WIDTH)]
+    raise ValueError("tiles must be 2 or 3")
+
+
+def tile_detections(predictions, camera, x_start, width=CAMERA_WIDTH):
     detections = []
     for class_id, confidence, (x1, y1, x2, y2) in zip(
             predictions.class_id, predictions.confidence, predictions.xyxy):
         if int(class_id) not in (1, 37):
             continue
-        box = clip_box(float(x1), float(y1), float(x2 - x1), float(y2 - y1))
+        if not all(math.isfinite(float(value)) for value in (confidence, x1, y1, x2, y2)):
+            raise ValueError("nonfinite RF prediction")
+        box = clip_box(float(x1), float(y1), float(x2 - x1), float(y2 - y1), width=width)
         if box:
+            box["x"] += x_start
             detections.append({"camera": camera, "class": "person" if int(class_id) == 1 else "ball",
                                "role": "unknown", "box": box, "confidence": float(confidence)})
     return detections
 
 
-def generate_rf(video_path, frames, output, weights, threshold=0.35):
-    """Run the existing RF-DETR Small COCO checkpoint on short CPU frame samples."""
+def dedupe_detections(detections):
+    def overlap(a, b):
+        x = max(0, min(a["x"] + a["w"], b["x"] + b["w"]) - max(a["x"], b["x"]))
+        y = max(0, min(a["y"] + a["h"], b["y"] + b["h"]) - max(a["y"], b["y"]))
+        shared = x * y
+        return shared / (a["w"] * a["h"] + b["w"] * b["h"] - shared)
+
+    kept = []
+    for detection in sorted(detections, key=lambda det: det["confidence"], reverse=True):
+        if not any(detection["camera"] == other["camera"] and detection["class"] == other["class"]
+                   and overlap(detection["box"], other["box"]) >= 0.7 for other in kept):
+            kept.append(detection)
+    return kept
+
+
+def rf_detections(predictions, camera):
+    """Adapt Supervision Detections: pretrained COCO uses sparse 1/37 IDs."""
+    return tile_detections(predictions, camera, 0)
+
+
+def generate_rf(video_path, frames, output, weights, threshold=0.35, tiles=1):
+    """Run the existing RF-DETR Small COCO checkpoint on CPU frame samples."""
     import cv2
     import torch
     from rfdetr import RFDETRSmall
@@ -169,7 +206,7 @@ def generate_rf(video_path, frames, output, weights, threshold=0.35):
     try:
         with Path(output).open("w") as stream:
             write_line(stream, header("rf-detr-small-cpu", {"model": "RF-DETR Small COCO",
-                            "threshold": threshold, "video": Path(video_path).name}))
+                            "threshold": threshold, "video": Path(video_path).name, "tiles": tiles}))
             for frame in sorted(set(frames)):
                 capture.set(cv2.CAP_PROP_POS_FRAMES, frame)
                 ok, panorama = capture.read()
@@ -186,8 +223,16 @@ def generate_rf(video_path, frames, output, weights, threshold=0.35):
                                           (CAMERA_WIDTH, CAMERA_HEIGHT),
                                           flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP)
                     rgb = cv2.cvtColor(view, cv2.COLOR_BGR2RGB)
-                    detections.extend(rf_detections(model.predict(rgb, threshold=threshold,
-                                         include_source_image=False), camera))
+                    if tiles == 1:
+                        detections.extend(rf_detections(model.predict(rgb, threshold=threshold,
+                                             include_source_image=False), camera))
+                    else:
+                        for left, right in tile_ranges(tiles):
+                            detections.extend(tile_detections(model.predict(rgb[:, left:right],
+                                threshold=threshold, include_source_image=False), camera, left,
+                                width=right - left))
+                if tiles > 1:
+                    detections = dedupe_detections(detections)
                 write_line(stream, record(frame, "rf-detr-small-cpu", detections,
                                           time.perf_counter_ns() - start))
     finally:
@@ -201,6 +246,10 @@ def main():
     parser.add_argument("--start", type=int, default=0, help="0-index source frame")
     parser.add_argument("--count", type=int, default=2, help="sample frames (CPU RF-DETR is slow)")
     parser.add_argument("--stride", type=int, default=25, help="source frames between samples")
+    parser.add_argument("--rate", type=int, help="sample Hz from 25 fps source (instead of stride)")
+    parser.add_argument("--seconds", type=int, default=60, help="duration for --rate")
+    parser.add_argument("--tiles", type=int, choices=(1, 2, 3), default=1,
+                        help="number of overlapping horizontal RF inputs per camera")
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--miss-rate", type=float, default=0.15)
     parser.add_argument("--jitter-px", type=float, default=5.0)
@@ -210,17 +259,33 @@ def main():
     args = parser.parse_args()
     if args.start < 0 or args.count < 1 or args.stride < 1:
         parser.error("start must be nonnegative; count and stride must be positive")
+    if args.rate is not None and ("--stride" in sys.argv or "--count" in sys.argv):
+        parser.error("--rate cannot be combined with --stride/--count")
+    if args.tiles > 1 and args.mode != "rf":
+        parser.error("--tiles requires --mode rf")
+    if args.rate is not None:
+        try:
+            frames = rational_frames(args.start, args.seconds, args.rate)
+        except ValueError as exc:
+            parser.error(str(exc))
+        window = f"f{args.start}-n{len(frames)}-r{args.rate}hz"
+    else:
+        frames = range(args.start, args.start + args.count * args.stride, args.stride)
+        window = f"f{args.start}-n{args.count}-s{args.stride}"
     output_dir = args.output_dir.resolve()
     if not output_dir.is_relative_to(DATA_ROOT):
         parser.error(f"output must remain under {DATA_ROOT}")
+    if args.mode == "noisy" and (not 0 <= args.miss_rate <= 1 or not math.isfinite(args.jitter_px)
+                                  or args.jitter_px < 0 or args.false_positives < 0):
+        parser.error("invalid noise parameters")
     output_dir.mkdir(parents=True, exist_ok=True)
-    frames = range(args.start, args.start + args.count * args.stride, args.stride)
     media = DATA_ROOT / "media"
-    window = f"f{args.start}-n{args.count}-s{args.stride}"
     variant = f"noisy-miss{args.miss_rate:g}" if args.mode == "noisy" else args.mode
+    if args.mode == "rf" and args.tiles > 1:
+        variant = f"rf-tiled{args.tiles}"
     output = output_dir / f"{args.match}-{variant}-{window}.jsonl"
     if args.mode == "rf":
-        generate_rf(media / f"{args.match}.mp4", frames, output, args.weights)
+        generate_rf(media / f"{args.match}.mp4", frames, output, args.weights, tiles=args.tiles)
     else:
         mot = media / f"{args.match}.txt"
         generate_gt(mot, args.match, frames, output_dir / f"{args.match}-gt-{window}.jsonl")

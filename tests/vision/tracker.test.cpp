@@ -192,6 +192,31 @@ TEST(VisionTracker, DoesNotSpawnSecondIdForSameCameraDuplicate) {
     EXPECT_EQ(duplicates.persons.front().id, first.persons.front().id);
 }
 
+TEST(VisionTracker, MatchesAllPlayersBeforeAssigningAmbiguousDetection) {
+    RigEstimateGeometry geometry;
+    Tracker tracker(geometry);
+    const auto first = tracker.Update(
+        {1,
+         1'000'000'000,
+         "oracle",
+         0,
+         {{0, DetectionClass::kPerson, DetectionRole::kPlayer, {1000, 900, 30, 100}, 1.0F},
+          {0, DetectionClass::kPerson, DetectionRole::kPlayer, {1100, 900, 30, 100}, 1.0F}}});
+    ASSERT_EQ(first.persons.size(), 2);
+    const auto next = tracker.Update(
+        {2,
+         1'066'666'667,
+         "oracle",
+         0,
+         {{0, DetectionClass::kPerson, DetectionRole::kPlayer, {1060, 900, 30, 100}, 1.0F},
+          {0, DetectionClass::kPerson, DetectionRole::kPlayer, {1110, 900, 30, 100}, 1.0F}}});
+    ASSERT_EQ(next.persons.size(), 2);
+    EXPECT_EQ(next.persons[0].id, first.persons[0].id);
+    EXPECT_NEAR(next.persons[0].box.x, 1060, 1);
+    EXPECT_EQ(next.persons[1].id, first.persons[1].id);
+    EXPECT_NEAR(next.persons[1].box.x, 1110, 1);
+}
+
 TEST(VisionTracker, RetainsTwoIdsThroughCrossingWithReversedDetectionOrder) {
     RigEstimateGeometry geometry;
     Tracker tracker(geometry);

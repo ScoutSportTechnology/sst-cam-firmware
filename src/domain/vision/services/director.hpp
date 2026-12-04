@@ -16,6 +16,10 @@ class Director {
     static constexpr float kDefaultCropWidth = 3840;
     VirtualCameraPose pose_{kDefaultCenterX, kDefaultCenterY, kDefaultCropWidth};
     std::uint64_t previous_output_ns_{0};
+    std::uint64_t ball_id_{0};
+    std::uint64_t ball_first_seen_ns_{0};
+    std::uint64_t ball_last_seen_ns_{0};
+    bool has_ball_{false};
     bool has_previous_output_{false};
 };
 

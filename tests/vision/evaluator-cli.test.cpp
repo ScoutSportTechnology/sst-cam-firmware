@@ -80,6 +80,8 @@ TEST(VisionReplayEvaluation, EmitsThirtyHertzPoseBetweenSparseObservations) {
     const auto result = EvaluateReplay({replay, truth}, geometry);
     EXPECT_EQ(result.frames, 2);
     EXPECT_EQ(result.output_frames, 14);
+    EXPECT_EQ(result.pose.output_ticks(), 14);
+    EXPECT_EQ(result.pose.edge_ticks(), 14);  // full-height crop touches the vertical boundary
     EXPECT_EQ(result.samples.size(), 2);
     std::filesystem::remove_all(root);
 }
@@ -98,7 +100,7 @@ TEST(VisionReplayEvaluation, SamplePoseIsUpdatedAfterReplayObservation) {
             << R"({"pair_id":0,"sensor_timestamp_ns":0,"source_id":"oracle","inference_latency_ns":0,"detections":[]})"
             << '\n';
         stream
-            << R"({"pair_id":10,"sensor_timestamp_ns":400000000,"source_id":"oracle","inference_latency_ns":0,"detections":[{"camera":1,"class":"ball","role":"unknown","box":{"x":3000,"y":1000,"w":20,"h":20},"confidence":0.9}]})"
+            << R"({"pair_id":10,"sensor_timestamp_ns":400000000,"source_id":"oracle","inference_latency_ns":0,"detections":[{"camera":1,"class":"person","role":"player","box":{"x":3000,"y":1000,"w":20,"h":100},"confidence":0.9}]})"
             << '\n';
     }
     {

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <utility>
 #include <vector>
 
 #include "domain/vision/models/detection-set.hpp"
@@ -35,12 +36,17 @@ class Tracker {
     auto MatchDetections(std::vector<State>& states,
                          const std::vector<ProjectedDetection>& projected,
                          AssociationContext context) -> void;
+    struct MatchState {
+        std::vector<bool> matched;
+        std::vector<bool> used;
+        std::vector<DetectionBox> accepted;
+    };
     auto MatchPass(std::vector<State>& states, const std::vector<ProjectedDetection>& projected,
-                   AssociationContext context, float threshold, std::vector<bool>& matched,
-                   std::vector<DetectionBox>& accepted) -> void;
-    [[nodiscard]] static auto Nearest(const std::vector<State>& states,
-                                      const std::vector<bool>& matched, const DetectionBox& box,
-                                      AssociationContext context) -> std::size_t;
+                   AssociationContext context, float threshold, MatchState& match) -> void;
+    [[nodiscard]] static auto BestMatch(
+        const std::vector<State>& states, const std::vector<ProjectedDetection>& projected,
+        AssociationContext context, float threshold,
+        const MatchState& match) -> std::pair<std::size_t, std::size_t>;
 
     const ICameraGeometry& geometry_;
     std::vector<State> persons_;

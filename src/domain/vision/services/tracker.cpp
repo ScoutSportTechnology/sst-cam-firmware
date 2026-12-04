@@ -83,83 +83,105 @@ auto Tracker::UpdateClass(std::vector<State>& states,
 auto Tracker::MatchDetections(std::vector<State>& states,
                               const std::vector<ProjectedDetection>& projected,
                               AssociationContext context) -> void {
-    std::vector<bool> matched(states.size(), false);
-    std::vector<DetectionBox> accepted;
+    MatchState match{
+        std::vector<bool>(states.size(), false), std::vector<bool>(projected.size(), false), {}};
     for (float threshold : {kHighConfidence, kLowConfidence}) {
-        MatchPass(states, projected, context, threshold, matched, accepted);
+        MatchPass(states, projected, context, threshold, match);
     }
+}
+
+auto Tracker::BestMatch(const std::vector<State>& states,
+                        const std::vector<ProjectedDetection>& projected,
+                        AssociationContext context, float threshold,
+                        const MatchState& match) -> std::pair<std::size_t, std::size_t> {
+    std::size_t best = states.size();
+    std::size_t chosen = projected.size();
+    float lowest = context.max_distance;
+    for (std::size_t index = 0; index < projected.size(); ++index) {
+        const auto& detection = projected[index];
+        if (match.used[index] || detection.kind != context.kind ||
+            detection.confidence < threshold ||
+            (threshold == kLowConfidence && detection.confidence >= kHighConfidence)) {
+            continue;
+        }
+        for (std::size_t state_index = 0; state_index < states.size(); ++state_index) {
+            if (match.matched[state_index]) {
+                continue;
+            }
+            const auto& state = states[state_index];
+            const float candidate = Distance(state.track, detection.box, 0);
+            const float seconds =
+                static_cast<float>(context.timestamp_ns - state.observed_ns) / kNsPerSecond;
+            if (context.kind == DetectionClass::kBall && seconds > 0 &&
+                candidate > kMaxBallSpeed * seconds) {
+                continue;
+            }
+            const float direction = state.track.vx;
+            const float displacement = CenterX(detection.box) - CenterX(state.observed_box);
+            const float alignment =
+                direction == 0 ? 0 : displacement * std::copysign(1.0F, direction);
+            const float score = candidate - kMotionTieBreak * alignment;
+            if (score < lowest) {
+                lowest = score;
+                best = state_index;
+                chosen = index;
+            }
+        }
+    }
+    return {best, chosen};
 }
 
 auto Tracker::MatchPass(std::vector<State>& states,
                         const std::vector<ProjectedDetection>& projected,
-                        AssociationContext context, float threshold, std::vector<bool>& matched,
-                        std::vector<DetectionBox>& accepted) -> void {
-    for (const auto& detection : projected) {
-        if (detection.kind != context.kind || detection.confidence < threshold ||
+                        AssociationContext context, float threshold, MatchState& match) -> void {
+    for (;;) {
+        const auto [best, chosen] = BestMatch(states, projected, context, threshold, match);
+        if (chosen == projected.size()) {
+            break;
+        }
+        const auto& detection = projected[chosen];
+        auto& state = states[best];
+        match.used[chosen] = true;
+        const float observed_seconds =
+            static_cast<float>(context.timestamp_ns - state.observed_ns) / kNsPerSecond;
+        if (observed_seconds > 0) {
+            state.track.vx =
+                (CenterX(detection.box) - CenterX(state.observed_box)) / observed_seconds;
+            state.track.vy =
+                (CenterY(detection.box) - CenterY(state.observed_box)) / observed_seconds;
+        }
+        state.velocity_established = true;
+        state.observed_box = detection.box;
+        state.track.box = detection.box;
+        state.track.confidence = detection.confidence;
+        state.observed_ns = context.timestamp_ns;
+        state.age_ns = 0;
+        match.matched[best] = true;
+        match.accepted.push_back(detection.box);
+    }
+    for (std::size_t index = 0; index < projected.size(); ++index) {
+        const auto& detection = projected[index];
+        if (match.used[index] || detection.kind != context.kind ||
+            detection.confidence < threshold ||
             (threshold == kLowConfidence && detection.confidence >= kHighConfidence)) {
             continue;
         }
-        const auto best = Nearest(states, matched, detection.box, context);
-        if (best != states.size()) {
-            auto& state = states[best];
-            const float observed_seconds =
-                static_cast<float>(context.timestamp_ns - state.observed_ns) / kNsPerSecond;
-            if (observed_seconds > 0) {
-                state.track.vx =
-                    (CenterX(detection.box) - CenterX(state.observed_box)) / observed_seconds;
-                state.track.vy =
-                    (CenterY(detection.box) - CenterY(state.observed_box)) / observed_seconds;
-            }
-            state.velocity_established = true;
-            state.observed_box = detection.box;
-            state.track.box = detection.box;
-            state.track.confidence = detection.confidence;
-            state.observed_ns = context.timestamp_ns;
-            state.age_ns = 0;
-            matched[best] = true;
-            accepted.push_back(detection.box);
-        } else if (threshold == kHighConfidence &&
-                   std::ranges::none_of(accepted, [&](const DetectionBox& box) {
-                       const float horizontal = std::abs(CenterX(box) - CenterX(detection.box));
-                       const float vertical = std::abs(CenterY(box) - CenterY(detection.box));
-                       return horizontal < std::min(box.w, detection.box.w) * kHalf &&
-                              vertical < std::min(box.h, detection.box.h) * kHalf;
-                   })) {
+        if (threshold == kHighConfidence &&
+            std::ranges::none_of(match.accepted, [&](const DetectionBox& box) {
+                const float horizontal = std::abs(CenterX(box) - CenterX(detection.box));
+                const float vertical = std::abs(CenterY(box) - CenterY(detection.box));
+                return horizontal < std::min(box.w, detection.box.w) * kHalf &&
+                       vertical < std::min(box.h, detection.box.h) * kHalf;
+            })) {
             states.push_back({{next_id_++, context.kind, detection.box, 0, 0, detection.confidence},
                               detection.box,
                               context.timestamp_ns,
                               0});
-            matched.push_back(true);
-            accepted.push_back(detection.box);
+            match.matched.push_back(true);
+            match.accepted.push_back(detection.box);
         }
+        match.used[index] = true;
     }
-}
-
-auto Tracker::Nearest(const std::vector<State>& states, const std::vector<bool>& matched,
-                      const DetectionBox& box, AssociationContext context) -> std::size_t {
-    std::size_t best = states.size();
-    float distance = context.max_distance;
-    for (std::size_t index = 0; index < states.size(); ++index) {
-        if (matched[index]) {
-            continue;
-        }
-        const float candidate = Distance(states[index].track, box, 0);
-        const float seconds =
-            static_cast<float>(context.timestamp_ns - states[index].observed_ns) / kNsPerSecond;
-        if (context.kind == DetectionClass::kBall && seconds > 0 &&
-            candidate > kMaxBallSpeed * seconds) {
-            continue;
-        }
-        const float direction = states[index].track.vx;
-        const float displacement = CenterX(box) - CenterX(states[index].observed_box);
-        const float alignment = direction == 0 ? 0 : displacement * std::copysign(1.0F, direction);
-        const float score = candidate - kMotionTieBreak * alignment;
-        if (score < distance) {
-            distance = score;
-            best = index;
-        }
-    }
-    return best;
 }
 
 }  // namespace sst::vision

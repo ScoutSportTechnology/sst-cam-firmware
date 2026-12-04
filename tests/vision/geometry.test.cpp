@@ -28,6 +28,52 @@ TEST(VisionGeometry, OverlappingViewsMapSameObjectToSamePanoramaBox) {
     EXPECT_EQ(unique[0].camera, 1);
 }
 
+TEST(VisionGeometry, ClippedCrossCameraDuplicateDoesNotCreateSecondTrack) {
+    RigEstimateGeometry geometry;
+    auto full = geometry.ToPanorama(
+        {0, DetectionClass::kPerson, DetectionRole::kPlayer, {3585, 933, 128, 213}, 0.9F});
+    auto clipped = geometry.ToPanorama(
+        {1, DetectionClass::kPerson, DetectionRole::kPlayer, {0, 933, 53, 213}, 0.9F});
+    if (!full || !clipped) {
+        FAIL() << "Both views should project the clipped person";
+        return;
+    }
+    EXPECT_EQ(Dedupe({*full, *clipped}).size(), 1);
+}
+
+TEST(VisionGeometry, OverlappingDistinctPlayersWithPartialCrossCameraCoverageRemainSeparate) {
+    RigEstimateGeometry geometry;
+    auto left = geometry.ToPanorama(
+        {0, DetectionClass::kPerson, DetectionRole::kPlayer, {3585, 933, 128, 213}, 0.9F});
+    auto right = geometry.ToPanorama(
+        {1, DetectionClass::kPerson, DetectionRole::kPlayer, {0, 970, 60, 213}, 0.9F});
+    if (!left || !right) {
+        FAIL() << "Both distinct people should project";
+        return;
+    }
+    EXPECT_EQ(Dedupe({*left, *right}).size(), 2);
+}
+
+TEST(VisionGeometry, FullViewWinsBeforeClippedNeighborAtSeam) {
+    RigEstimateGeometry geometry;
+    const std::vector<Detection> views{
+        {0, DetectionClass::kPerson, DetectionRole::kPlayer, {3836.06F, 258, 3.94F, 62}, 1.0F},
+        {1, DetectionClass::kPerson, DetectionRole::kPlayer, {176.06F, 258, 29.3F, 62}, 1.0F},
+        {0, DetectionClass::kPerson, DetectionRole::kPlayer, {3832.4F, 256, 7.6F, 66}, 1.0F},
+        {1, DetectionClass::kPerson, DetectionRole::kPlayer, {172.4F, 256, 40.28F, 66}, 1.0F},
+        {0, DetectionClass::kPerson, DetectionRole::kPlayer, {3803.1F, 254, 34.79F, 62}, 1.0F},
+        {1, DetectionClass::kPerson, DetectionRole::kPlayer, {143.1F, 254, 34.79F, 62}, 1.0F},
+    };
+    std::vector<ProjectedDetection> mapped;
+    for (const auto& view : views) {
+        if (auto detection = geometry.ToPanorama(view)) {
+            mapped.push_back(*detection);
+        }
+    }
+    ASSERT_EQ(mapped.size(), views.size());
+    EXPECT_EQ(Dedupe(mapped).size(), 3);
+}
+
 TEST(VisionGeometry, NearbyDistinctPlayersAreNotCollapsed) {
     RigEstimateGeometry geometry;
     auto first = geometry.ToPanorama(

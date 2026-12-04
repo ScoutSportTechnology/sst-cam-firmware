@@ -13,17 +13,27 @@ int main(int argc, char** argv) {
     try {
         const sst::vision::RigEstimateGeometry geometry;
         const auto result = sst::vision::EvaluateReplay({argv[1], argv[2]}, geometry);
-        nlohmann::json output = {{"frames", result.frames},
-                                 {"output_frames", result.output_frames},
-                                 {"gt_instances", result.players.gt_instances()},
-                                 {"matched_instances", result.players.matched_instances()},
-                                 {"id_switches", result.players.id_switches()},
-                                 {"continuity", result.players.has_continuity()
-                                                    ? nlohmann::json(result.players.continuity())
-                                                    : nlohmann::json(nullptr)},
-                                 {"normalized_mean_jerk", result.pose.mean_jerk()},
-                                 {"ball_observations", result.ball_observations},
-                                 {"samples", nlohmann::json::array()}};
+        nlohmann::json output = {
+            {"frames", result.frames},
+            {"output_frames", result.output_frames},
+            {"gt_instances", result.players.gt_instances()},
+            {"matched_instances", result.players.matched_instances()},
+            {"id_switches", result.players.id_switches()},
+            {"gt_tracks", result.players.gt_tracks()},
+            {"id_switches_per_100_gt_tracks",
+             result.players.has_gt_tracks()
+                 ? nlohmann::json(result.players.id_switches_per_100_gt_tracks())
+                 : nlohmann::json(nullptr)},
+            {"continuity", result.players.has_continuity()
+                               ? nlohmann::json(result.players.continuity())
+                               : nlohmann::json(nullptr)},
+            {"normalized_mean_jerk", result.pose.mean_jerk()},
+            {"edge_output_ticks", result.pose.edge_ticks()},
+            {"time_at_edge_percent", result.pose.has_output_ticks()
+                                         ? nlohmann::json(result.pose.time_at_edge_percent())
+                                         : nlohmann::json(nullptr)},
+            {"ball_observations", result.ball_observations},
+            {"samples", nlohmann::json::array()}};
         for (const auto& sample : result.samples) {
             output["samples"].push_back({{"pair_id", sample.pair_id},
                                          {"timestamp_ns", sample.timestamp_ns},

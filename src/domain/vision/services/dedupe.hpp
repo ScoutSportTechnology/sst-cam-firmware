@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <cmath>
 #include <vector>
 
 #include "domain/vision/models/projected-detection.hpp"
@@ -9,6 +10,8 @@ namespace sst::vision {
 
 inline auto Dedupe(std::vector<ProjectedDetection> detections) -> std::vector<ProjectedDetection> {
     constexpr float kDuplicateIntersectionOverUnion = 0.5F;
+    constexpr float kVerticalCenterTolerance = 0.1F;
+    constexpr float kAlignedEdgeTolerance = 1.0F;
     std::ranges::sort(detections, [](const auto& first, const auto& second) {
         return first.confidence > second.confidence;
     });
@@ -27,8 +30,17 @@ inline auto Dedupe(std::vector<ProjectedDetection> detections) -> std::vector<Pr
             const float intersection = std::max(0.0F, right - left) * std::max(0.0F, bottom - top);
             const float candidate_area = detection.box.w * detection.box.h;
             const float kept_area = kept.box.w * kept.box.h;
-            return intersection / (candidate_area + kept_area - intersection) >
-                   kDuplicateIntersectionOverUnion;
+            const float vertical_centers =
+                std::abs(detection.box.y + detection.box.h * 0.5F - kept.box.y - kept.box.h * 0.5F);
+            const bool aligned_edge =
+                std::abs(detection.box.x - kept.box.x) < kAlignedEdgeTolerance ||
+                std::abs(detection.box.x + detection.box.w - kept.box.x - kept.box.w) <
+                    kAlignedEdgeTolerance;
+            return intersection / std::min(candidate_area, kept_area) >
+                       kDuplicateIntersectionOverUnion &&
+                   vertical_centers <
+                       std::min(detection.box.h, kept.box.h) * kVerticalCenterTolerance &&
+                   aligned_edge;
         };
         if (std::ranges::none_of(unique, overlapping)) {
             unique.push_back(detection);

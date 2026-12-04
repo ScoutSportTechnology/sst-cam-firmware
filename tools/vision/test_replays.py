@@ -100,6 +100,102 @@ class ReplayTests(unittest.TestCase):
         self.assertEqual([row["pair_id"] for row in self.read_jsonl(
             self.root / "replays" / "117093-gt-f0-n3-s10.jsonl")[1:]], [0, 10, 20])
 
+    def test_rational_rate_selects_900_unique_source_frames_and_preserves_times(self):
+        frames = replays.rational_frames(0, 60, 15)
+        self.assertEqual(len(frames), 900)
+        self.assertEqual(len(set(frames)), 900)
+        self.assertEqual(frames[:7], [0, 1, 3, 5, 6, 8, 10])
+        self.assertEqual(frames[-3:], [1495, 1496, 1498])
+        self.assertEqual([replays.record(frame, "oracle", [])["sensor_timestamp_ns"]
+                          for frame in frames[:4]], [0, 40_000_000, 120_000_000, 200_000_000])
+        with self.assertRaises(ValueError):
+            replays.rational_frames(0, 60, 0)
+        with self.assertRaises(ValueError):
+            replays.rational_frames(0, 1, 26)
+
+    def test_cli_rate_files_do_not_replace_sparse_windows_and_pair_records(self):
+        media = self.root / "media"
+        media.mkdir()
+        (media / "117093.txt").write_bytes(self.gt.read_bytes())
+        (self.root / "replays").mkdir()
+        sparse = self.root / "replays" / "117093-gt-f0-n3-s10.jsonl"
+        sparse.write_text("historical")
+        for mode in ("oracle", "noisy"):
+            with patch.object(replays, "DATA_ROOT", self.root), patch.object(sys, "argv", [
+                    "replays.py", "--match", "117093", "--mode", mode,
+                    "--rate", "15", "--seconds", "60", "--output-dir", str(self.root / "replays")]):
+                replays.main()
+        self.assertEqual(sparse.read_text(), "historical")
+        gt, oracle, noisy = [self.read_jsonl(self.root / "replays" /
+            f"117093-{variant}-f0-n900-r15hz.jsonl") for variant in ("gt", "oracle", "noisy-miss0.15")]
+        self.assertEqual(len(gt), 901)
+        self.assertEqual([row["pair_id"] for row in gt[1:]],
+                         [row["pair_id"] for row in oracle[1:]])
+        self.assertEqual([row["pair_id"] for row in gt[1:]],
+                         [row["pair_id"] for row in noisy[1:]])
+        for replay in (oracle, noisy):
+            self.assertTrue(all("id" not in row for row in replay[1:]))
+            self.assertTrue(all("id" not in det for row in replay[1:] for det in row["detections"]))
+
+    def test_overlapping_tiles_cover_camera_and_map_seam_predictions_once(self):
+        self.assertEqual(replays.tile_ranges(2), [(0, 2176), (1664, 3840)])
+        self.assertEqual(replays.tile_ranges(3), [(0, 1536), (1152, 2688), (2304, 3840)])
+        class Predictions:
+            class_id = [1, 37, 2]
+            confidence = [0.9, 0.6, 1.0]
+            xyxy = [[4, 20, 44, 90], [0, 1, 14, 15], [5, 5, 8, 8]]
+        mapped = replays.tile_detections(Predictions(), camera=0, x_start=1664)
+        self.assertEqual(mapped[0]["box"], {"x": 1668.0, "y": 20.0, "w": 40.0, "h": 70.0})
+        self.assertEqual(mapped[1]["box"]["x"], 1664.0)
+        self.assertEqual(replays.dedupe_detections(mapped + [
+            {**mapped[0], "confidence": 0.7, "box": {"x": 1669, "y": 21, "w": 40, "h": 70}}]), mapped)
+        self.assertEqual(len(replays.dedupe_detections(mapped + [{**mapped[0],
+            "box": {"x": 1750, "y": 20, "w": 40, "h": 70}}])), 3)
+
+    def test_tile_seam_merges_same_class_same_camera_only(self):
+        def det(camera, category, x, confidence):
+            return {"camera": camera, "class": category, "confidence": confidence,
+                    "box": {"x": x, "y": 200, "w": 30, "h": 90}}
+        persons = [det(0, "person", 1690, 0.8), det(0, "person", 1695, 0.9),
+                   det(0, "person", 1696, 0.7), det(1, "person", 1695, 0.95),
+                   det(0, "ball", 1695, 0.6)]
+        result = replays.dedupe_detections(persons)
+        self.assertEqual(len(result), 3)
+        self.assertEqual([d["confidence"] for d in result], [0.95, 0.9, 0.6])
+
+    def test_tile_mapping_clips_to_tile_before_camera_translation(self):
+        class Predictions:
+            class_id = [1, 1]
+            confidence = [0.9, 0.8]
+            xyxy = [[-20, -5, 20, 10], [510, 0, 530, 10]]
+        result = replays.tile_detections(Predictions(), camera=1, x_start=1664, width=512)
+        self.assertEqual([det["box"] for det in result], [
+            {"x": 1664.0, "y": 0.0, "w": 20.0, "h": 10.0},
+            {"x": 2174.0, "y": 0.0, "w": 2.0, "h": 10.0}])
+
+    def test_rf_output_rejects_nonfinite_predictions(self):
+        class Predictions:
+            class_id = [1]
+            confidence = [float("nan")]
+            xyxy = [[10, 20, 30, 50]]
+        with self.assertRaises(ValueError):
+            replays.rf_detections(Predictions(), camera=0)
+
+    def test_cli_rf_tiles_have_distinct_name_and_reject_sparse_rate_mix(self):
+        with patch.object(replays, "DATA_ROOT", self.root), patch.object(sys, "argv", [
+                "replays.py", "--match", "117093", "--mode", "rf", "--rate", "15",
+                "--seconds", "60", "--tiles", "2", "--stride", "5"]):
+            with self.assertRaises(SystemExit):
+                replays.main()
+        media = self.root / "media"
+        media.mkdir()
+        with patch.object(replays, "DATA_ROOT", self.root), patch.object(replays, "generate_rf") as generate, patch.object(sys, "argv", [
+                "replays.py", "--match", "117093", "--mode", "rf", "--rate", "15",
+                "--seconds", "60", "--tiles", "2"]):
+            replays.main()
+        self.assertEqual(generate.call_args.args[2].name, "117093-rf-tiled2-f0-n900-r15hz.jsonl")
+        self.assertEqual(generate.call_args.kwargs["tiles"], 2)
+
     def test_rf_adapter_filters_coco_classes_and_clips_boxes(self):
         class Predictions:
             class_id = [1, 37, 2, 1]
