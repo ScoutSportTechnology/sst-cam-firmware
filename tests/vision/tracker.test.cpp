@@ -1,5 +1,7 @@
 #include "domain/vision/services/tracker.hpp"
 
+#include "domain/vision/services/evaluation.hpp"
+
 #include <gtest/gtest.h>
 
 #include "adapters/vision/rig-estimate-geometry.hpp"
@@ -9,6 +11,47 @@ namespace {
 
 // Synthetic timestamps, boxes, and scores are deliberate input fixtures.
 // NOLINTBEGIN(readability-magic-numbers)
+
+TEST(VisionTracker, OneMissAndJitteredSeamViewsPreserveThreePlayerIds) {
+    RigEstimateGeometry geometry;
+    Tracker tracker(geometry);
+    const auto first = tracker.Update(
+        {1,
+         1'000'000'000,
+         "noisy",
+         0,
+         {{0, DetectionClass::kPerson, DetectionRole::kPlayer, {1000, 900, 50, 120}, 0.9F},
+          {0, DetectionClass::kPerson, DetectionRole::kPlayer, {3700, 900, 50, 120}, 0.85F},
+          {1, DetectionClass::kPerson, DetectionRole::kPlayer, {54, 902, 50, 120}, 0.75F},
+          {1, DetectionClass::kPerson, DetectionRole::kPlayer, {1000, 900, 50, 120}, 0.9F}}});
+    ASSERT_EQ(first.persons.size(), 3);
+    PlayerMetrics metrics;
+    const std::vector<GroundTruthPerson> truth{{1, {1000, 900, 50, 120}},
+                                                {2, {3700, 900, 50, 120}},
+                                                {3, {4660, 900, 50, 120}}};
+    metrics.Observe(truth, first.persons);
+    const auto missed = tracker.Update(
+        {2,
+         1'066'666'667,
+         "noisy",
+         0,
+         {{0, DetectionClass::kPerson, DetectionRole::kPlayer, {1004, 901, 50, 120}, 0.9F},
+          {1, DetectionClass::kPerson, DetectionRole::kPlayer, {1044, 903, 50, 120}, 0.9F}}});
+    metrics.Observe(truth, missed.persons);
+    const auto recovered = tracker.Update(
+        {3,
+         1'133'333'334,
+         "noisy",
+         0,
+         {{0, DetectionClass::kPerson, DetectionRole::kPlayer, {1010, 900, 50, 120}, 0.9F},
+          {0, DetectionClass::kPerson, DetectionRole::kPlayer, {3716, 900, 50, 120}, 0.75F},
+          {1, DetectionClass::kPerson, DetectionRole::kPlayer, {42, 899, 50, 120}, 0.85F},
+          {1, DetectionClass::kPerson, DetectionRole::kPlayer, {1080, 902, 50, 120}, 0.9F}}});
+    ASSERT_EQ(recovered.persons.size(), 3);
+    metrics.Observe(truth, recovered.persons);
+    EXPECT_EQ(recovered.persons[1].id, first.persons[1].id);
+    EXPECT_EQ(metrics.id_switches(), 0);
+}
 
 TEST(VisionTracker, KeepsPersonIdentityAcrossMissAndOverlap) {
     RigEstimateGeometry geometry;

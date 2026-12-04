@@ -28,6 +28,19 @@ TEST(VisionGeometry, OverlappingViewsMapSameObjectToSamePanoramaBox) {
     EXPECT_EQ(unique[0].camera, 1);
 }
 
+TEST(VisionGeometry, JitteredCrossCameraDuplicateKeepsOnePlayer) {
+    RigEstimateGeometry geometry;
+    const auto left = geometry.ToPanorama(
+        {0, DetectionClass::kPerson, DetectionRole::kPlayer, {3700, 900, 50, 120}, 0.85F});
+    const auto right = geometry.ToPanorama(
+        {1, DetectionClass::kPerson, DetectionRole::kPlayer, {54, 902, 50, 120}, 0.75F});
+    ASSERT_TRUE(left);
+    ASSERT_TRUE(right);
+    const auto unique = Dedupe({*left, *right});
+    ASSERT_EQ(unique.size(), 1);
+    EXPECT_EQ(unique[0].camera, 0);
+}
+
 TEST(VisionGeometry, ClippedCrossCameraDuplicateDoesNotCreateSecondTrack) {
     RigEstimateGeometry geometry;
     auto full = geometry.ToPanorama(
