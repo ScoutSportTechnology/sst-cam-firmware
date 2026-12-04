@@ -102,6 +102,9 @@ TEST(VisionReplayEvaluation, SamplePoseIsUpdatedAfterReplayObservation) {
             << R"({"pair_id":0,"sensor_timestamp_ns":0,"source_id":"oracle","inference_latency_ns":0,"detections":[]})"
             << '\n';
         stream
+            << R"({"pair_id":9,"sensor_timestamp_ns":333333333,"source_id":"oracle","inference_latency_ns":0,"detections":[{"camera":1,"class":"person","role":"player","box":{"x":3000,"y":1000,"w":20,"h":100},"confidence":0.9}]})"
+            << '\n';
+        stream
             << R"({"pair_id":10,"sensor_timestamp_ns":400000000,"source_id":"oracle","inference_latency_ns":0,"detections":[{"camera":1,"class":"person","role":"player","box":{"x":3000,"y":1000,"w":20,"h":100},"confidence":0.9}]})"
             << '\n';
     }
@@ -111,12 +114,13 @@ TEST(VisionReplayEvaluation, SamplePoseIsUpdatedAfterReplayObservation) {
             << R"({"schema_version":1,"frame_width":4096,"frame_height":1080,"fps":25,"source":"SoccerTrack v2/test"})"
             << '\n';
         stream << R"({"pair_id":0,"sensor_timestamp_ns":0,"persons":[]})" << '\n';
+        stream << R"({"pair_id":9,"sensor_timestamp_ns":333333333,"persons":[]})" << '\n';
         stream << R"({"pair_id":10,"sensor_timestamp_ns":400000000,"persons":[]})" << '\n';
     }
     RigEstimateGeometry geometry;
     const auto result = EvaluateReplay({replay, truth}, geometry);
-    ASSERT_EQ(result.samples.size(), 2);
-    EXPECT_GT(result.samples[1].pose.center_x, result.samples[0].pose.center_x);
+    ASSERT_EQ(result.samples.size(), 3);
+    EXPECT_GT(result.samples[2].pose.center_x, result.samples[0].pose.center_x);
     std::filesystem::remove_all(root);
 }
 

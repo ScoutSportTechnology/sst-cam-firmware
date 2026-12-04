@@ -110,12 +110,27 @@ TEST(VisionGeometry, JitteredCrossCameraPlayerViewsFuseOnceRegardlessOfConfidenc
         FAIL() << "Both seam detections must project";
         return;
     }
+    const std::vector<Track> predictions{
+        {1, DetectionClass::kPerson, {3752, 901, 80, 160}, 0, 0, 0.9F}};
     for (const auto& views : {std::vector<ProjectedDetection>{left.value(), right.value()},
                               std::vector<ProjectedDetection>{right.value(), left.value()}}) {
-        const auto fused = FusePersons(views, {});
+        const auto fused = FusePersons(views, predictions);
         ASSERT_EQ(fused.size(), 1);
         EXPECT_EQ(fused.front().camera, 1);
     }
+}
+
+TEST(VisionGeometry, EmptySupportIsNotProofOfSharedSeamIdentity) {
+    RigEstimateGeometry geometry;
+    const auto left = geometry.ToPanorama(
+        {0, DetectionClass::kPerson, DetectionRole::kPlayer, {3750, 900, 80, 160}, 0.9F});
+    const auto right = geometry.ToPanorama(
+        {1, DetectionClass::kPerson, DetectionRole::kPlayer, {96, 900, 80, 160}, 0.9F});
+    if (!left || !right) {
+        FAIL() << "Both seam detections must project";
+        return;
+    }
+    EXPECT_EQ(FusePersons({left.value(), right.value()}, {}).size(), 2);
 }
 
 TEST(VisionGeometry, AmbiguousCrossedTwoByTwoViewsAbstainRegardlessOfInputOrder) {
@@ -151,7 +166,9 @@ TEST(VisionGeometry, FullViewBeatsHigherConfidenceClippedSeamView) {
         FAIL() << "Both seam detections must project";
         return;
     }
-    const auto fused = FusePersons({clipped.value(), full.value()}, {});
+    const std::vector<Track> predictions{
+        {1, DetectionClass::kPerson, {3600, 933, 110, 213}, 0, 0, 0.9F}};
+    const auto fused = FusePersons({clipped.value(), full.value()}, predictions);
     ASSERT_EQ(fused.size(), 1);
     EXPECT_EQ(fused.front().camera, 0);
 }

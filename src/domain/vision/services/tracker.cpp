@@ -17,6 +17,8 @@ constexpr float kLowConfidence = 0.2F;
 constexpr std::uint64_t kPersonLifetimeNs = 1'000'000'000;
 constexpr std::uint64_t kTentativeLifetimeNs = 100'000'000;
 constexpr float kMaxPersonDistance = 140.0F;
+constexpr float kFreshMatchIntervalSeconds = 0.1F;
+constexpr float kFreshGapSpeed = 1100.0F;
 constexpr float kMaxBallDistance = 220.0F;
 constexpr float kMaxBallSpeed = 3000.0F;  // pixels/s; reject 1 ms jumps across the field
 constexpr float kMotionTieBreak = 0.25F;
@@ -45,8 +47,7 @@ auto Distance(const Track& track, const DetectionBox& box, float elapsed) -> flo
 }  // namespace
 
 auto Tracker::Update(const DetectionSet& detections) -> TrackSet {
-    if (detections.sensor_timestamp_ns <= current_.sensor_timestamp_ns &&
-        current_.sensor_timestamp_ns != 0) {
+    if (person_updates_ != 0 && detections.sensor_timestamp_ns <= current_.sensor_timestamp_ns) {
         return current_;
     }
     std::vector<ProjectedDetection> projected;
@@ -70,7 +71,7 @@ auto Tracker::Update(const DetectionSet& detections) -> TrackSet {
     }
     auto person_views = FusePersons(projected, predicted);
     auto ball_views = Dedupe(std::move(projected));
-    UpdatePersons(person_views, detections.sensor_timestamp_ns, elapsed_ns);
+    UpdatePersons(person_views, detections.sensor_timestamp_ns);
     UpdateClass(
         balls_, ball_views,
         {DetectionClass::kBall, kMaxBallDistance, detections.sensor_timestamp_ns, elapsed_ns});
@@ -93,7 +94,8 @@ auto Tracker::Update(const DetectionSet& detections) -> TrackSet {
 }
 
 auto Tracker::UpdatePersons(const std::vector<ProjectedDetection>& projected,
-                            std::uint64_t timestamp_ns, std::uint64_t elapsed_ns) -> void {
+                            std::uint64_t timestamp_ns) -> void {
+    const auto elapsed_ns = timestamp_ns - current_.sensor_timestamp_ns;
     ++person_updates_;
     std::erase_if(persons_, [&](const PersonState& state) {
         return timestamp_ns - state.observed_ns >
@@ -110,7 +112,7 @@ auto Tracker::UpdatePersons(const std::vector<ProjectedDetection>& projected,
     for (const bool high : {true, false}) {
         AssociatePersons(projected, timestamp_ns, high, matches);
     }
-    BirthPersons(projected, timestamp_ns, elapsed_ns, matches.used);
+    BirthPersons(projected, timestamp_ns, matches.used);
 }
 
 auto Tracker::AssociatePersons(const std::vector<ProjectedDetection>& projected,
@@ -135,7 +137,7 @@ auto Tracker::AssociatePersons(const std::vector<ProjectedDetection>& projected,
     if (candidates.empty() || observations.empty()) {
         return;
     }
-    const auto scores = PersonScores(projected, candidates, observations);
+    const auto scores = PersonScores(projected, candidates, observations, timestamp_ns);
     const auto assignment = BestAssignment(scores);
     for (std::size_t column = 1; column <= observations.size(); ++column) {
         const auto row = assignment[column];
@@ -146,6 +148,9 @@ auto Tracker::AssociatePersons(const std::vector<ProjectedDetection>& projected,
         auto& state = persons_[index];
         const auto observation = observations[column - 1];
         state.filter.Correct(projected[observation].box);
+        if (projected[observation].role != DetectionRole::kUnknown) {
+            state.role = projected[observation].role;
+        }
         state.track.box = state.filter.box();
         state.track.vx = state.filter.vx();
         state.track.vy = state.filter.vy();
@@ -161,18 +166,29 @@ auto Tracker::AssociatePersons(const std::vector<ProjectedDetection>& projected,
     }
 }
 
-auto Tracker::PersonScores(
-    const std::vector<ProjectedDetection>& projected, const std::vector<std::size_t>& candidates,
-    const std::vector<std::size_t>& observations) const -> std::vector<std::vector<double>> {
+auto Tracker::PersonScores(const std::vector<ProjectedDetection>& projected,
+                           const std::vector<std::size_t>& candidates,
+                           const std::vector<std::size_t>& observations,
+                           std::uint64_t timestamp_ns) const -> std::vector<std::vector<double>> {
     std::vector<std::vector<double>> scores(
         candidates.size(), std::vector<double>(observations.size() + candidates.size(), 0));
     for (std::size_t row = 0; row < candidates.size(); ++row) {
-        const auto& predicted = persons_[candidates[row]].track.box;
+        const auto& state = persons_[candidates[row]];
+        const auto& predicted = state.track.box;
         for (std::size_t column = 0; column < observations.size(); ++column) {
-            const auto& box = projected[observations[column]].box;
+            const auto& detection = projected[observations[column]];
+            if (state.role != DetectionRole::kUnknown &&
+                detection.role != DetectionRole::kUnknown && state.role != detection.role) {
+                continue;
+            }
+            const auto& box = detection.box;
             const float distance =
                 std::hypot(CenterX(predicted) - CenterX(box), CenterY(predicted) - CenterY(box));
-            if (distance > kMaxPersonDistance) {
+            const float observed_seconds =
+                static_cast<float>(timestamp_ns - state.observed_ns) / kNsPerSecond;
+            if (distance > kMaxPersonDistance ||
+                (Overlap(predicted, box) == 0 && observed_seconds <= kFreshMatchIntervalSeconds &&
+                 distance > kFreshGapSpeed * observed_seconds)) {
                 continue;
             }
             const float normalized = distance / std::max(predicted.w, predicted.h);
@@ -184,12 +200,11 @@ auto Tracker::PersonScores(
 }
 
 auto Tracker::BirthPersons(const std::vector<ProjectedDetection>& projected,
-                           std::uint64_t timestamp_ns, std::uint64_t elapsed_ns,
-                           const std::vector<bool>& used) -> void {
-    std::vector<DetectionBox> accepted;
+                           std::uint64_t timestamp_ns, const std::vector<bool>& used) -> void {
+    std::vector<ProjectedDetection> accepted;
     for (std::size_t index = 0; index < projected.size(); ++index) {
         if (used[index] && projected[index].kind == DetectionClass::kPerson) {
-            accepted.push_back(projected[index].box);
+            accepted.push_back(projected[index]);
         }
     }
     for (std::size_t index = 0; index < projected.size(); ++index) {
@@ -198,29 +213,28 @@ auto Tracker::BirthPersons(const std::vector<ProjectedDetection>& projected,
             detection.confidence < kHighConfidence) {
             continue;
         }
-        if (std::ranges::any_of(accepted, [&](const DetectionBox& box) {
-                return std::abs(CenterX(box) - CenterX(detection.box)) <
+        if (std::ranges::any_of(accepted, [&](const ProjectedDetection& kept) {
+                const auto& box = kept.box;
+                return kept.camera == detection.camera &&
+                       std::abs(CenterX(box) - CenterX(detection.box)) <
                            std::min(box.w, detection.box.w) * kBirthDuplicateTolerance &&
                        std::abs(CenterY(box) - CenterY(detection.box)) <
                            std::min(box.h, detection.box.h) * kBirthDuplicateTolerance;
             })) {
             continue;
         }
-        const bool immediate =
-            person_updates_ == 1 ||
-            (persons_.empty() && last_confirmed_ns_ == 0 && elapsed_ns > kTentativeLifetimeNs) ||
-            (persons_.empty() && last_confirmed_ns_ != 0 &&
-             timestamp_ns - last_confirmed_ns_ > kPersonLifetimeNs);
+        const bool immediate = person_updates_ == 1;
         persons_.push_back(
             {{next_id_++, DetectionClass::kPerson, detection.box, 0, 0, detection.confidence},
              PersonKalman(detection.box),
+             detection.role,
              timestamp_ns,
              1,
              immediate});
         if (immediate) {
             last_confirmed_ns_ = timestamp_ns;
         }
-        accepted.push_back(detection.box);
+        accepted.push_back(detection);
     }
 }
 

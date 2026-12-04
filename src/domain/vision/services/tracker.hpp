@@ -28,25 +28,26 @@ class Tracker {
     struct PersonState {
         Track track;
         PersonKalman filter;
+        DetectionRole role;
         std::uint64_t observed_ns;
         std::uint32_t hits{1};
         bool confirmed{false};
     };
 
-    auto UpdatePersons(const std::vector<ProjectedDetection>& projected, std::uint64_t timestamp_ns,
-                       std::uint64_t elapsed_ns) -> void;
+    auto UpdatePersons(const std::vector<ProjectedDetection>& projected,
+                       std::uint64_t timestamp_ns) -> void;
     struct PersonMatches {
         std::vector<bool> used;
         std::vector<bool> matched;
     };
     auto AssociatePersons(const std::vector<ProjectedDetection>& projected,
                           std::uint64_t timestamp_ns, bool high, PersonMatches& matches) -> void;
-    [[nodiscard]] auto PersonScores(const std::vector<ProjectedDetection>& projected,
-                                    const std::vector<std::size_t>& candidates,
-                                    const std::vector<std::size_t>& observations) const
-        -> std::vector<std::vector<double>>;
+    [[nodiscard]] auto PersonScores(
+        const std::vector<ProjectedDetection>& projected,
+        const std::vector<std::size_t>& candidates, const std::vector<std::size_t>& observations,
+        std::uint64_t timestamp_ns) const -> std::vector<std::vector<double>>;
     auto BirthPersons(const std::vector<ProjectedDetection>& projected, std::uint64_t timestamp_ns,
-                      std::uint64_t elapsed_ns, const std::vector<bool>& used) -> void;
+                      const std::vector<bool>& used) -> void;
 
     struct AssociationContext {
         DetectionClass kind;

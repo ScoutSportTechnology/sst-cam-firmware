@@ -125,7 +125,7 @@ constexpr float kHalf = 0.5F;
 [[nodiscard]] inline auto SameSeamIdentity(const std::vector<std::size_t>& left,
                                            const std::vector<std::size_t>& right) -> bool {
     if (left.empty() || right.empty()) {
-        return left.empty() && right.empty();
+        return false;
     }
     // Any evidence for different established identities forces abstention.
     return left.size() == 1 && right.size() == 1 && left.front() == right.front();
