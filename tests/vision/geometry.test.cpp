@@ -64,7 +64,7 @@ TEST(VisionGeometry, OverlappingDistinctPlayersWithPartialCrossCameraCoverageRem
         FAIL() << "Both distinct people should project";
         return;
     }
-    EXPECT_EQ(Dedupe({*left, *right}).size(), 2);
+    EXPECT_EQ(Dedupe({left.value(), right.value()}).size(), 2);
 }
 
 TEST(VisionGeometry, FullViewWinsBeforeClippedNeighborAtSeam) {
@@ -98,6 +98,121 @@ TEST(VisionGeometry, FullViewWinsBeforeClippedNeighborAtSeam) {
                                                std::abs(person.box.w - 40.28F) < 0.1F;
                                     }),
               1);
+}
+
+TEST(VisionGeometry, JitteredCrossCameraPlayerViewsFuseOnceRegardlessOfConfidenceOrder) {
+    RigEstimateGeometry geometry;
+    const auto left = geometry.ToPanorama(
+        {0, DetectionClass::kPerson, DetectionRole::kPlayer, {3750, 900, 80, 160}, 0.78F});
+    const auto right = geometry.ToPanorama(
+        {1, DetectionClass::kPerson, DetectionRole::kPlayer, {97, 902, 78, 158}, 0.92F});
+    if (!left || !right) {
+        FAIL() << "Both seam detections must project";
+        return;
+    }
+    for (const auto& views : {std::vector<ProjectedDetection>{left.value(), right.value()},
+                              std::vector<ProjectedDetection>{right.value(), left.value()}}) {
+        const auto fused = FusePersons(views, {});
+        ASSERT_EQ(fused.size(), 1);
+        EXPECT_EQ(fused.front().camera, 1);
+    }
+}
+
+TEST(VisionGeometry, AmbiguousCrossedTwoByTwoViewsAbstainRegardlessOfInputOrder) {
+    RigEstimateGeometry geometry;
+    const std::vector<Detection> observations{
+        {0, DetectionClass::kPerson, DetectionRole::kPlayer, {3750, 900, 80, 160}, 0.9F},
+        {0, DetectionClass::kPerson, DetectionRole::kPlayer, {3756, 900, 80, 160}, 0.8F},
+        {1, DetectionClass::kPerson, DetectionRole::kPlayer, {92, 900, 80, 160}, 0.8F},
+        {1, DetectionClass::kPerson, DetectionRole::kPlayer, {94, 900, 80, 160}, 0.9F},
+    };
+    std::vector<ProjectedDetection> mapped;
+    mapped.reserve(observations.size());
+    for (const auto& observation : observations) {
+        const auto projected = geometry.ToPanorama(observation);
+        if (!projected) {
+            FAIL() << "Seam detection must project";
+            return;
+        }
+        mapped.push_back(*projected);
+    }
+    EXPECT_EQ(FusePersons(mapped, {}).size(), 4);
+    std::ranges::reverse(mapped);
+    EXPECT_EQ(FusePersons(mapped, {}).size(), 4);
+}
+
+TEST(VisionGeometry, FullViewBeatsHigherConfidenceClippedSeamView) {
+    RigEstimateGeometry geometry;
+    const auto full = geometry.ToPanorama(
+        {0, DetectionClass::kPerson, DetectionRole::kPlayer, {3585, 933, 128, 213}, 0.72F});
+    const auto clipped = geometry.ToPanorama(
+        {1, DetectionClass::kPerson, DetectionRole::kPlayer, {0, 933, 53, 213}, 0.99F});
+    if (!full || !clipped) {
+        FAIL() << "Both seam detections must project";
+        return;
+    }
+    const auto fused = FusePersons({clipped.value(), full.value()}, {});
+    ASSERT_EQ(fused.size(), 1);
+    EXPECT_EQ(fused.front().camera, 0);
+}
+
+TEST(VisionGeometry, DifferentRolesDoNotFuseEvenWhenBoxesCoincide) {
+    RigEstimateGeometry geometry;
+    const auto player = geometry.ToPanorama(
+        {0, DetectionClass::kPerson, DetectionRole::kPlayer, {3750, 900, 80, 160}, 0.9F});
+    const auto referee = geometry.ToPanorama(
+        {1, DetectionClass::kPerson, DetectionRole::kReferee, {90, 900, 80, 160}, 0.9F});
+    if (!player || !referee) {
+        FAIL() << "Both seam detections must project";
+        return;
+    }
+    EXPECT_EQ(FusePersons({player.value(), referee.value()}, {}).size(), 2);
+}
+
+TEST(VisionGeometry, PredictedDistinctIdentitiesBlockOtherwiseCompatiblePair) {
+    RigEstimateGeometry geometry;
+    const auto left = geometry.ToPanorama(
+        {0, DetectionClass::kPerson, DetectionRole::kPlayer, {3750, 900, 80, 160}, 0.9F});
+    const auto right = geometry.ToPanorama(
+        {1, DetectionClass::kPerson, DetectionRole::kPlayer, {96, 900, 80, 160}, 0.9F});
+    if (!left || !right) {
+        FAIL() << "Both seam detections must project";
+        return;
+    }
+    const std::vector<Track> predictions{
+        {1, DetectionClass::kPerson, {3735, 900, 80, 160}, 0, 0, 0.9F},
+        {2, DetectionClass::kPerson, {3760, 900, 80, 160}, 0, 0, 0.9F}};
+    EXPECT_EQ(FusePersons({left.value(), right.value()}, predictions).size(), 2);
+}
+
+TEST(VisionGeometry, OneSidedPredictedIdentityDoesNotGetErasedBySeamPair) {
+    RigEstimateGeometry geometry;
+    const auto left = geometry.ToPanorama(
+        {0, DetectionClass::kPerson, DetectionRole::kPlayer, {3750, 900, 80, 160}, 0.9F});
+    const auto right = geometry.ToPanorama(
+        {1, DetectionClass::kPerson, DetectionRole::kPlayer, {96, 900, 80, 160}, 0.9F});
+    if (!left || !right) {
+        FAIL() << "Both seam detections must project";
+        return;
+    }
+    const std::vector<Track> predictions{
+        {1, DetectionClass::kPerson, {3755, 900, 20, 160}, 0, 0, 0.9F}};
+    EXPECT_EQ(FusePersons({left.value(), right.value()}, predictions).size(), 2);
+}
+
+TEST(VisionGeometry, BallCrossCameraDedupeKeepsExistingHighConfidenceChoice) {
+    RigEstimateGeometry geometry;
+    const auto left = geometry.ToPanorama(
+        {0, DetectionClass::kBall, DetectionRole::kUnknown, {3750, 900, 20, 20}, 0.7F});
+    const auto right = geometry.ToPanorama(
+        {1, DetectionClass::kBall, DetectionRole::kUnknown, {90, 900, 20, 20}, 0.9F});
+    if (!left || !right) {
+        FAIL() << "Both seam detections must project";
+        return;
+    }
+    const auto unique = Dedupe({left.value(), right.value()});
+    ASSERT_EQ(unique.size(), 1);
+    EXPECT_EQ(unique.front().camera, 1);
 }
 
 TEST(VisionGeometry, NearbyDistinctPlayersAreNotCollapsed) {

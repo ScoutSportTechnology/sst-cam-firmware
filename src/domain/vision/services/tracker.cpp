@@ -56,11 +56,23 @@ auto Tracker::Update(const DetectionSet& detections) -> TrackSet {
             projected.push_back(*mapped);
         }
     }
-    projected = Dedupe(std::move(projected));
     const auto elapsed_ns = detections.sensor_timestamp_ns - current_.sensor_timestamp_ns;
-    UpdatePersons(projected, detections.sensor_timestamp_ns, elapsed_ns);
+    std::vector<Track> predicted;
+    for (const auto& state : persons_) {
+        if (state.confirmed &&
+            detections.sensor_timestamp_ns - state.observed_ns <= kPersonLifetimeNs) {
+            auto filter = state.filter;
+            filter.Predict(static_cast<float>(elapsed_ns) / kNsPerSecond);
+            auto track = state.track;
+            track.box = filter.box();
+            predicted.push_back(track);
+        }
+    }
+    auto person_views = FusePersons(projected, predicted);
+    auto ball_views = Dedupe(std::move(projected));
+    UpdatePersons(person_views, detections.sensor_timestamp_ns, elapsed_ns);
     UpdateClass(
-        balls_, projected,
+        balls_, ball_views,
         {DetectionClass::kBall, kMaxBallDistance, detections.sensor_timestamp_ns, elapsed_ns});
     current_ = {detections.pair_id, detections.sensor_timestamp_ns, {}, std::nullopt};
     for (const auto& state : persons_) {
