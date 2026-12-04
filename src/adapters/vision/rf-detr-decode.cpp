@@ -7,9 +7,12 @@
 namespace sst::vision {
 
 auto TensorRtDetector::Decode(
-    std::uint64_t pair_id,  // NOLINT(bugprone-easily-swappable-parameters) // floor-ok: published pair ID then sensor timestamp order
-    std::uint64_t sensor_timestamp_ns,  // NOLINT(bugprone-easily-swappable-parameters) // floor-ok: published pair ID then sensor timestamp order
-    int width,  // NOLINT(bugprone-easily-swappable-parameters) // floor-ok: engine output uses width then height
+    std::uint64_t pair_id,  // NOLINT(bugprone-easily-swappable-parameters) // floor-ok: published
+                            // pair ID then sensor timestamp order
+    std::uint64_t sensor_timestamp_ns,  // NOLINT(bugprone-easily-swappable-parameters) // floor-ok:
+                                        // published pair ID then sensor timestamp order
+    int width,  // NOLINT(bugprone-easily-swappable-parameters) // floor-ok: engine output uses
+                // width then height
     int height, std::span<const float> dets, std::span<const float> labels) -> DetectionSet {
     constexpr std::size_t kBatch = 2;
     constexpr std::size_t kBoxes = 300;
