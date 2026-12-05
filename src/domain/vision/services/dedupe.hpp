@@ -145,8 +145,12 @@ constexpr float kHalf = 0.5F;
     }
     for (std::size_t left = 0; left < detections.size(); ++left) {
         for (std::size_t right = left + 1; right < detections.size(); ++right) {
+            const auto& left_box = detections[left].box;
+            const auto& right_box = detections[right].box;
+            const bool exact_box = left_box.x == right_box.x && left_box.y == right_box.y &&
+                                   left_box.w == right_box.w && left_box.h == right_box.h;
             edges[left][right] = edges[right][left] =
-                detail::CompatibleSeamViews(detections[left], detections[right]) &&
+                !exact_box && detail::CompatibleSeamViews(detections[left], detections[right]) &&
                 detail::SameSeamIdentity(supported[left], supported[right]);
         }
     }

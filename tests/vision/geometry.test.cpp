@@ -141,6 +141,30 @@ TEST(VisionGeometry, JitteredCrossCameraPlayerViewsFuseOnceRegardlessOfConfidenc
     }
 }
 
+TEST(VisionGeometry, ExactCrossCameraPersonsKeepBothWithOnePredictedIdentity) {
+    RigEstimateGeometry geometry;
+    const auto left = geometry.ToPanorama(
+        {0, DetectionClass::kPerson, DetectionRole::kPlayer, {3720, 900, 60, 140}, 0.9F});
+    const auto right = geometry.ToPanorama(
+        {1, DetectionClass::kPerson, DetectionRole::kPlayer, {60, 900, 60, 140}, 0.8F});
+    if (!left || !right) {
+        FAIL() << "Both exact seam observations must project";
+        return;
+    }
+    ASSERT_FLOAT_EQ(left->box.x, right->box.x);
+    ASSERT_FLOAT_EQ(left->box.y, right->box.y);
+    ASSERT_FLOAT_EQ(left->box.w, right->box.w);
+    ASSERT_FLOAT_EQ(left->box.h, right->box.h);
+    const std::vector<Track> predictions{{1, DetectionClass::kPerson, left->box, 0, 0, 0.9F}};
+    for (const auto& views : {std::vector<ProjectedDetection>{*left, *right},
+                              std::vector<ProjectedDetection>{*right, *left}}) {
+        const auto retained = FusePersons(views, predictions);
+        ASSERT_EQ(retained.size(), 2);
+        EXPECT_EQ(retained[0].camera, views[0].camera);
+        EXPECT_EQ(retained[1].camera, views[1].camera);
+    }
+}
+
 TEST(VisionGeometry, EmptySupportIsNotProofOfSharedSeamIdentity) {
     RigEstimateGeometry geometry;
     const auto left = geometry.ToPanorama(

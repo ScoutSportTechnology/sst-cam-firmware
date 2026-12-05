@@ -297,6 +297,34 @@ TEST(VisionTracker, FirstBatchCloseSeamPeopleWithoutIdentityEvidenceRemainDistin
     EXPECT_NE(first.persons[0].id, first.persons[1].id);
 }
 
+TEST(VisionTracker, ExactSeamPairAfterExistingTrackPreservesSecondPerson) {
+    RigEstimateGeometry geometry;
+    Tracker tracker(geometry);
+    const auto initial = tracker.Update(
+        {1,
+         1'000'000'000,
+         "oracle",
+         0,
+         {{0, DetectionClass::kPerson, DetectionRole::kPlayer, {3720, 900, 60, 140}, 0.9F}}});
+    ASSERT_EQ(initial.persons.size(), 1);
+    const auto pair = [](std::uint64_t pair_id, std::uint64_t time) {
+        return DetectionSet{
+            pair_id,
+            time,
+            "oracle",
+            0,
+            {{0, DetectionClass::kPerson, DetectionRole::kPlayer, {3720, 900, 60, 140}, 0.9F},
+             {1, DetectionClass::kPerson, DetectionRole::kPlayer, {60, 900, 60, 140}, 0.8F}}};
+    };
+    const auto first_pair = tracker.Update(pair(2, 1'066'666'667));
+    ASSERT_EQ(first_pair.persons.size(), 1);
+    EXPECT_EQ(first_pair.persons.front().id, initial.persons.front().id);
+    const auto confirmed = tracker.Update(pair(3, 1'133'333'334));
+    ASSERT_EQ(confirmed.persons.size(), 2);
+    EXPECT_EQ(confirmed.persons.front().id, initial.persons.front().id);
+    EXPECT_NE(confirmed.persons.front().id, confirmed.persons.back().id);
+}
+
 TEST(VisionTracker, RepeatedExactSeamViewsWithoutIdentityEvidenceRemainDistinct) {
     RigEstimateGeometry geometry;
     Tracker tracker(geometry);
