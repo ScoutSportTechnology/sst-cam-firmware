@@ -410,6 +410,19 @@ TEST(VisionSplitFusion, ClippedSliverAgreeingOnEveryUnclippedEdgeIsTheDuplicate)
     EXPECT_EQ(fused.front().camera, 0);
 }
 
+TEST(VisionSplitFusion, CameraZeroOnlyNeighbourDoesNotAbsorbMissedPlayersSliver) {
+    // Declared 5 px jitter: tolerance 16 px. Player A spans 3640..3670; camera 0 misses A,
+    // camera 1 sees only A's 10 px left-clipped sliver. Neighbour C (3620..3660) is camera-0 only.
+    const ReplaySplitGeometry geometry(
+        {7500, 2160, 0, {{{3840, 2160, 0, 0}, {3840, 2160, 3660, 0}}}, 5});
+    const auto views =
+        Project(geometry,
+                {{0, DetectionClass::kPerson, DetectionRole::kUnknown, {3620, 900, 40, 100}, 0.9F},
+                 {1, DetectionClass::kPerson, DetectionRole::kUnknown, {0, 902, 10, 100}, 0.8F}});
+    ASSERT_EQ(views.size(), 2);
+    EXPECT_EQ(FuseSplitViews(views, geometry).size(), 2);
+}
+
 TEST(VisionSplitFusion, DifferentKnownRolesAndBallsAreNotMerged) {
     const auto geometry = SplitGeometry();
     const auto views = Project(

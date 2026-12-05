@@ -271,6 +271,18 @@ using Residuals = std::vector<std::vector<std::optional<float>>>;
            second.role == DetectionRole::kUnknown;
 }
 
+// A clipped axis narrower than the jitter allowance carries no usable edge evidence: its one
+// unclipped edge sits within jitter of the frame edge, so any neighbour ending there would match.
+// With zero declared jitter every exact sliver stays resolvable.
+[[nodiscard]] inline auto ResolvableWithin(const SplitView& view, float tolerance) -> bool {
+    constexpr std::size_t kRight = 2;
+    constexpr std::size_t kBottom = 3;
+    const bool horizontal_clipped = view.clipped[0] || view.clipped[kRight];
+    const bool vertical_clipped = view.clipped[1] || view.clipped[kBottom];
+    return (!horizontal_clipped || view.edges[kRight] - view.edges[0] > tolerance) &&
+           (!vertical_clipped || view.edges[kBottom] - view.edges[1] > tolerance);
+}
+
 struct CameraIndices {
     const std::vector<std::size_t>& rows;     // camera 0 detection indices
     const std::vector<std::size_t>& columns;  // camera 1 detection indices
@@ -306,8 +318,9 @@ struct CameraIndices {
     constexpr float kRoundingPx = 1.0F;
     // Two independently jittered views differ by sqrt(2) sigma per axis; 3 sigma keeps ~95%.
     constexpr float kJitterSigmas = 3.0F;
-    const float tolerance = geometry.MaxReprojectionErrorPx().value_or(0.0F) + kRoundingPx +
-                            kJitterSigmas * geometry.ObservationJitterPx();
+    const float jitter_allowance = kJitterSigmas * geometry.ObservationJitterPx();
+    const float tolerance =
+        geometry.MaxReprojectionErrorPx().value_or(0.0F) + kRoundingPx + jitter_allowance;
     std::vector<std::size_t> rows;
     std::vector<std::size_t> columns;
     std::vector<detail::SplitView> views(detections.size());
@@ -318,6 +331,9 @@ struct CameraIndices {
             continue;
         }
         views[index] = detail::ToSplitView(detection, *bounds);
+        if (!detail::ResolvableWithin(views[index], jitter_allowance)) {
+            continue;  // kept unfused
+        }
         (detection.camera == 0 ? rows : columns).push_back(index);
     }
     if (rows.empty() || columns.empty()) {
