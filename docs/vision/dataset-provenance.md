@@ -77,3 +77,7 @@ On this limited subset, tiling increases camera-person recall by **10.14 and 10.
 Per-frame `inference_latency_ns` covers virtual-camera resampling and inference but excludes video seeking and model loading; `/usr/bin/time` measures the whole process. CPU execution is much slower than 15 Hz. GT provides no sports-ball labels, so sports-ball quality cannot be assessed.
 
 The scorer is an **external analysis artifact**, not production tracking code; source and outputs are in `/root/setup/vision-p2-tracker/replays-v2/`. Per-camera recall counts a person in each visible camera, while the tracker table in [tracker-evaluation.md](tracker-evaluation.md) scores unique panorama GT persons. Source video/annotations are not committed.
+
+## Jitter-stamped RF replays (2026-12-05)
+
+`python3 tools/vision/rf_jitter.py <clip>-rf-f0-n900-r15hz-schema-v2.jsonl <clip>-gt-f0-n900-r15hz.jsonl <clip>-rf-jitter-f0-n900-r15hz-schema-v2.jsonl` (in `/root/setup/vision-p2-tracker/replays-v2/`) copies an RF replay and adds only `params.jitter_px` and `params.jitter_method` to its header; 117093 → 9.3 px, 118575 → 8.2 px. The method is described in [tracker-evaluation.md](tracker-evaluation.md#measured-rf-jitter-and-sliver-guard-2026-12-05-9bd282c). The original RF replays are unchanged.

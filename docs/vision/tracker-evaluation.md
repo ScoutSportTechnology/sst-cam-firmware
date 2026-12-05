@@ -121,3 +121,26 @@ Same ten schema-v2 inputs, GT and test-preset evaluator as the table above (`/ro
 - **RF regressed** (224/62 → 289/142 switches, matched slightly up). RF replays declare no jitter, so the tolerance is ~1 px and real detector duplicates rarely qualify; partial fusion changes which duplicates survive. Declaring a measured detector jitter is a decision for Raul.
 
 **Known limits:** two close players both seen by both cameras (2×2) abstain within the 4 px margin, so both pairs stay duplicated (safe failure). In a frame where camera 0 misses a seam player, a camera-0-only neighbour whose unclipped edges fall within tolerance of that player's camera-1 sliver could absorb the sliver; this needs nonzero declared jitter and is not guarded. Regressions: `VisionSplitFusion.*` (exact duplicate, clipped duplicate, clipped distinct sliver, exact clipped sliver, jitter inside/outside tolerance, three-view a8556b0 case with and without margin, same-camera, roles and balls) and `VisionTracker.SplitPlayerCrossingSeamBothWaysKeepsOneId` / `SplitCloseSameCameraPlayersStaySeparate`. `just ci changed` passed 116/116 runnable suites (7 m 03 s). Pose crops in `crops-v2/` were not regenerated and no longer match these pose traces. No Jetson, no PR.
+
+## Measured RF jitter and sliver guard (2026-12-05; `9bd282c`)
+
+**RF jitter method** (`tools/vision/rf_jitter.py`, unit-tested in `test_rf_jitter.py`): for every replay pair and GT person, project the GT box into each camera's clipped expected view. A **GT-confirmed duplicate** is a person matched (IoU >0.5) by exactly one person detection on *each* camera. Its residual is the same clip-aware edge disagreement that `FuseSplitViews` computes. The declared 1σ jitter is chosen so the fusion tolerance (declared error + 1 px + 3σ) covers the p95 residual: `jitter = ceil10((p95 − 1) / 3)`. 117093: n=546, p50 8.07, p95 28.74 px → **9.3 px**; 118575: n=615, p50 9.45, p95 25.33 px → **8.2 px**. Both are inside the 0..50 px cap. The value and a method summary are written to `params.jitter_px` / `params.jitter_method` of new, separately named `<clip>-rf-jitter-f0-n900-r15hz-schema-v2.jsonl` files; detector rows are byte-identical and the original RF replays are kept. GT is used only to *measure* the declared noise offline, never by the tracker.
+
+**Sliver guard:** `VisionSplitFusion.CameraZeroOnlyNeighbourDoesNotAbsorbMissedPlayersSliver` (5 px declared jitter; camera 0 misses player A, camera 1 sees only A's 10 px left-clipped sliver next to camera-0-only player C) was RED: the two views fused into one. Fix: a view clipped on an axis whose visible extent is not wider than the jitter allowance (3σ) is excluded from fusion and kept. An earlier variant compared against the full tolerance (including the 1 px rounding term); it blocked real sub-pixel oracle slivers and raised 118575 oracle switches 20→21, so it was not kept. With zero declared jitter the guard is inactive.
+
+Test-preset, ten inputs (`replays-v2/*-edge-9bd282c.metrics.json`); "before" is the `0751f25` baseline:
+
+| Clip | Input | Matched / 19,800 (before → now) | ID switches (before → now) | Jerk | Edge ticks | Ball obs |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 117093 | Oracle | 19,795 → 19,795 | 125 → **14** | 55.47 | 410 | 0 |
+| 117093 | Noisy 5% | 19,459 → 19,451 | 593 → **410** | 68.42 | 403 | 0 |
+| 117093 | Noisy 15% | 19,282 → 19,280 | 507 → 368 | 70.73 | 404 | 0 |
+| 117093 | Noisy 30% | 18,624 → 18,619 | 622 → 476 | 74.94 | 403 | 0 |
+| 117093 | RF, measured jitter 9.3 px | 13,081 → 13,070 | 224 → **218** | 83.06 | 10 | 900 |
+| 118575 | Oracle | 19,800 → 19,800 | 345 → **20** | 47.85 | 0 | 0 |
+| 118575 | Noisy 5% | 19,453 → 19,450 | 609 → **259** | 74.82 | 0 | 0 |
+| 118575 | Noisy 15% | 19,198 → 19,171 | 605 → 287 | 69.62 | 0 | 0 |
+| 118575 | Noisy 30% | 18,686 → 18,577 | 617 → 308 | 75.88 | 0 | 0 |
+| 118575 | RF, measured jitter 8.2 px | 9,939 → 9,939 | 62 → **27** | 57.09 | 23 | 897 |
+
+The unstamped RF replays (no declared jitter, ~1 px tolerance) still score 289/142 at `9bd282c` and are kept only for comparison. **Status NEEDS_REVIEW:** oracle equals the unsplit-panorama baseline (14/20, no GT loss); noisy 5% (410/259) misses <50, and the noisy unsplit control (351/210) puts most of the remainder in tracker association under noise, a separate job. Small matched losses remain on noisy inputs and 117093 RF (−11). Relative to `43788f8`, the guard costs 118575 noisy 5% 231→259 switches while restoring 23 matched GT. `RigEstimateGeometry` still uses the old `FusePersons` path; `crops-v2/` is stale. `just ci changed` 116/116 (7 m 06 s); Python tool tests 28 run, 2 optional skips.
