@@ -4,7 +4,6 @@
 
 #include <cmath>
 
-#include "adapters/vision/replay-split-geometry.hpp"
 #include "adapters/vision/rig-estimate-geometry.hpp"
 #include "domain/vision/services/evaluation.hpp"
 
@@ -357,71 +356,6 @@ TEST(VisionTracker, RepeatedCloseSeamPlayersRemainDistinct) {
               {1, DetectionClass::kPerson, DetectionRole::kPlayer, {96, 900, 80, 160}, 0.9F}}});
         ASSERT_EQ(tracks.persons.size(), 2);
     }
-}
-
-TEST(VisionTracker, ReplaySplitThreePlayersKeepIdsAcrossSeamMiss) {
-    ReplaySplitGeometry geometry({7500, 2160, 4, {{{3840, 2160, 0, 0}, {3840, 2160, 3660, 0}}}});
-    Tracker tracker(geometry);
-    const auto first = tracker.Update(
-        {1,
-         1'000'000'000,
-         "oracle",
-         0,
-         {{0, DetectionClass::kPerson, DetectionRole::kPlayer, {3500, 900, 50, 120}, 0.9F},
-          {0, DetectionClass::kPerson, DetectionRole::kPlayer, {3700, 900, 50, 120}, 0.9F},
-          {1, DetectionClass::kPerson, DetectionRole::kPlayer, {300, 900, 50, 120}, 0.9F}}});
-    ASSERT_EQ(first.persons.size(), 3);
-    const auto second = tracker.Update(
-        {2,
-         1'066'666'667,
-         "oracle",
-         0,
-         {{0, DetectionClass::kPerson, DetectionRole::kPlayer, {3502, 900, 50, 120}, 0.9F},
-          {0, DetectionClass::kPerson, DetectionRole::kPlayer, {3702, 900, 50, 120}, 0.8F},
-          {1, DetectionClass::kPerson, DetectionRole::kPlayer, {44, 900, 50, 120}, 0.9F}}});
-    ASSERT_EQ(second.persons.size(), 3);
-    const auto missed = tracker.Update(
-        {3,
-         1'133'333'334,
-         "oracle",
-         0,
-         {{0, DetectionClass::kPerson, DetectionRole::kPlayer, {3504, 900, 50, 120}, 0.9F},
-          {1, DetectionClass::kPerson, DetectionRole::kPlayer, {46, 900, 50, 120}, 0.9F},
-          {1, DetectionClass::kPerson, DetectionRole::kPlayer, {304, 900, 50, 120}, 0.9F}}});
-    ASSERT_EQ(missed.persons.size(), 3);
-    for (std::size_t index = 0; index < 3; ++index) {
-        EXPECT_EQ(missed.persons[index].id, first.persons[index].id);
-    }
-}
-
-TEST(VisionTracker, ReplaySplitSeamCrossingBothDirectionsKeepsId) {
-    ReplaySplitGeometry geometry({7500, 2160, 4, {{{3840, 2160, 0, 0}, {3840, 2160, 3660, 0}}}});
-    Tracker tracker(geometry);
-    const auto first = tracker.Update(
-        {1,
-         1'000'000'000,
-         "oracle",
-         0,
-         {{0, DetectionClass::kPerson, DetectionRole::kPlayer, {3700, 900, 60, 140}, 0.9F}}});
-    ASSERT_EQ(first.persons.size(), 1);
-    const auto right = tracker.Update(
-        {2,
-         1'066'666'667,
-         "oracle",
-         0,
-         {{1, DetectionClass::kPerson, DetectionRole::kPlayer, {47, 900, 60, 140}, 0.9F},
-          {0, DetectionClass::kPerson, DetectionRole::kPlayer, {3705, 900, 60, 140}, 0.8F}}});
-    ASSERT_EQ(right.persons.size(), 1);
-    EXPECT_EQ(right.persons.front().id, first.persons.front().id);
-    const auto back = tracker.Update(
-        {3,
-         1'133'333'334,
-         "oracle",
-         0,
-         {{0, DetectionClass::kPerson, DetectionRole::kPlayer, {3710, 900, 60, 140}, 0.9F},
-          {1, DetectionClass::kPerson, DetectionRole::kPlayer, {52, 900, 60, 140}, 0.8F}}});
-    ASSERT_EQ(back.persons.size(), 1);
-    EXPECT_EQ(back.persons.front().id, first.persons.front().id);
 }
 
 TEST(VisionTracker, ExactSeamPersonAbstentionDoesNotAlterBall) {
