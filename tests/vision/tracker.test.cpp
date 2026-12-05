@@ -801,8 +801,11 @@ auto SplitViews(DetectionBox box) -> std::vector<Detection> {
         const float left = std::max(0.0F, box.x - offset);
         const float right = std::min(3840.0F, box.x + box.w - offset);
         if (right > left) {
-            views.push_back({camera, DetectionClass::kPerson, DetectionRole::kUnknown,
-                             {left, box.y, right - left, box.h}, 1.0F});
+            views.push_back({camera,
+                             DetectionClass::kPerson,
+                             DetectionRole::kUnknown,
+                             {left, box.y, right - left, box.h},
+                             1.0F});
         }
     }
     return views;
@@ -813,21 +816,21 @@ TEST(VisionTracker, SplitPlayerCrossingSeamBothWaysKeepsOneId) {
     Tracker tracker(geometry);
     std::optional<std::uint64_t> identity;
     std::uint64_t pair = 0;
-    const auto step = [&](float x) {
+    const auto step = [&](float left) {
         ++pair;
-        const auto tracks = tracker.Update(
-            {pair, 1'000'000'000 + pair * 66'666'667, "oracle", 0, SplitViews({x, 900, 40, 100})});
-        ASSERT_EQ(tracks.persons.size(), 1) << "x=" << x;
+        const auto tracks = tracker.Update({pair, 1'000'000'000 + pair * 66'666'667, "oracle", 0,
+                                            SplitViews({left, 900, 40, 100})});
+        ASSERT_EQ(tracks.persons.size(), 1) << "x=" << left;
         if (!identity) {
             identity = tracks.persons.front().id;
         }
-        EXPECT_EQ(tracks.persons.front().id, *identity) << "x=" << x;
+        EXPECT_EQ(tracks.persons.front().id, *identity) << "x=" << left;
     };
-    for (float x = 3560; x <= 3940; x += 10) {
-        step(x);
+    for (float left = 3560; left <= 3940; left += 10) {
+        step(left);
     }
-    for (float x = 3940; x >= 3560; x -= 10) {
-        step(x);
+    for (float left = 3940; left >= 3560; left -= 10) {
+        step(left);
     }
 }
 

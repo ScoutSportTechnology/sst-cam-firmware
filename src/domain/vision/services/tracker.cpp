@@ -70,9 +70,8 @@ auto Tracker::Update(const DetectionSet& detections) -> TrackSet {
         }
     }
     // Declared split geometry proves correspondence; the estimated rig keeps prediction support.
-    auto person_views = geometry_.MaxReprojectionErrorPx()
-                            ? FuseSplitViews(projected, geometry_)
-                            : FusePersons(projected, predicted);
+    auto person_views = geometry_.MaxReprojectionErrorPx() ? FuseSplitViews(projected, geometry_)
+                                                           : FusePersons(projected, predicted);
     auto ball_views = Dedupe(std::move(projected));
     UpdatePersons(person_views, detections.sensor_timestamp_ns);
     UpdateClass(

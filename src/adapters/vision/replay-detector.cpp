@@ -52,10 +52,14 @@ auto ParseRole(const std::string& value) -> DetectionRole {
     // Noisy replays declare their synthetic localisation jitter in params.
     const auto& params = header.at("params");
     if (params.contains("jitter_px")) {
-        if (!params.at("jitter_px").is_number()) {
+        // A huge declared jitter would let fusion merge almost anything; cap before narrowing.
+        constexpr double kMaxJitterPx = 50.0;
+        const auto& jitter = params.at("jitter_px");
+        if (!jitter.is_number() || jitter.get<double>() < 0 ||
+            jitter.get<double>() > kMaxJitterPx) {
             throw std::invalid_argument("invalid replay jitter metadata");
         }
-        metadata.observation_jitter_px = params.at("jitter_px").get<float>();
+        metadata.observation_jitter_px = static_cast<float>(jitter.get<double>());
     }
     for (int camera = 0; camera < 2; ++camera) {
         const auto& item = declared.at("cameras").at(camera);

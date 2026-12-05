@@ -238,8 +238,9 @@ TEST(VisionGeometry, OneSidedPredictedIdentityDoesNotGetErasedBySeamPair) {
     EXPECT_EQ(FusePersons({left.value(), right.value()}, predictions).size(), 2);
 }
 
+// Legacy estimated-rig path: without declared geometry error, aligned clipped boxes abstain.
 TEST(VisionGeometry, DistinctPlayersWithAlignedClippedSeamBoxesRemainSeparate) {
-    ReplaySplitGeometry geometry({7500, 2160, 0, {{{3840, 2160, 0, 0}, {3840, 2160, 3660, 0}}}, 0});
+    RigEstimateGeometry geometry;
     const auto person_left = geometry.ToPanorama(
         {0, DetectionClass::kPerson, DetectionRole::kPlayer, {3620, 900, 50, 120}, 0.9F});
     const auto person_right = geometry.ToPanorama(
@@ -297,8 +298,8 @@ auto SplitGeometry() -> ReplaySplitGeometry {
     return ReplaySplitGeometry({7500, 2160, 0, {{{3840, 2160, 0, 0}, {3840, 2160, 3660, 0}}}, 0});
 }
 
-auto Project(const ICameraGeometry& geometry, std::vector<Detection> detections)
-    -> std::vector<ProjectedDetection> {
+auto Project(const ICameraGeometry& geometry,
+             const std::vector<Detection>& detections) -> std::vector<ProjectedDetection> {
     std::vector<ProjectedDetection> projected;
     for (const auto& detection : detections) {
         if (auto mapped = geometry.ToPanorama(detection)) {
@@ -312,10 +313,9 @@ TEST(VisionSplitFusion, ExactCrossCameraDuplicateMergesKeepingFullView) {
     const auto geometry = SplitGeometry();
     // One player at panorama x 3700..3740 seen whole by both cameras.
     const auto views =
-        Project(geometry, {{0, DetectionClass::kPerson, DetectionRole::kUnknown,
-                            {3700, 900, 40, 100}, 0.9F},
-                           {1, DetectionClass::kPerson, DetectionRole::kUnknown,
-                            {40, 900, 40, 100}, 0.8F}});
+        Project(geometry,
+                {{0, DetectionClass::kPerson, DetectionRole::kUnknown, {3700, 900, 40, 100}, 0.9F},
+                 {1, DetectionClass::kPerson, DetectionRole::kUnknown, {40, 900, 40, 100}, 0.8F}});
     ASSERT_EQ(views.size(), 2);
     EXPECT_EQ(FuseSplitViews(views, geometry).size(), 1);
     EXPECT_EQ(FuseSplitViews({views[1], views[0]}, geometry).size(), 1);
@@ -325,10 +325,9 @@ TEST(VisionSplitFusion, ClippedDuplicateMergesIntoUnclippedView) {
     const auto geometry = SplitGeometry();
     // Player at 3820..3860: camera 0 clips its right edge at 3840.
     const auto views =
-        Project(geometry, {{0, DetectionClass::kPerson, DetectionRole::kUnknown,
-                            {3820, 900, 20, 100}, 0.9F},
-                           {1, DetectionClass::kPerson, DetectionRole::kUnknown,
-                            {160, 900, 40, 100}, 0.8F}});
+        Project(geometry,
+                {{0, DetectionClass::kPerson, DetectionRole::kUnknown, {3820, 900, 20, 100}, 0.9F},
+                 {1, DetectionClass::kPerson, DetectionRole::kUnknown, {160, 900, 40, 100}, 0.8F}});
     ASSERT_EQ(views.size(), 2);
     const auto fused = FuseSplitViews(views, geometry);
     ASSERT_EQ(fused.size(), 1);
@@ -340,10 +339,9 @@ TEST(VisionSplitFusion, ClippedSliverOfDistinctNeighbourIsKept) {
     const auto geometry = SplitGeometry();
     // Camera 0 sees a whole player at 3620..3670; camera 1's left-clipped sliver ends at 3664.
     const auto views =
-        Project(geometry, {{0, DetectionClass::kPerson, DetectionRole::kUnknown,
-                            {3620, 900, 50, 120}, 0.9F},
-                           {1, DetectionClass::kPerson, DetectionRole::kUnknown,
-                            {0, 900, 4, 120}, 0.8F}});
+        Project(geometry,
+                {{0, DetectionClass::kPerson, DetectionRole::kUnknown, {3620, 900, 50, 120}, 0.9F},
+                 {1, DetectionClass::kPerson, DetectionRole::kUnknown, {0, 900, 4, 120}, 0.8F}});
     ASSERT_EQ(views.size(), 2);
     EXPECT_EQ(FuseSplitViews(views, geometry).size(), 2);
 }
@@ -352,10 +350,10 @@ TEST(VisionSplitFusion, JitterWithinToleranceMergesButDistantNeighbourDoesNot) {
     const ReplaySplitGeometry geometry(
         {7500, 2160, 0, {{{3840, 2160, 0, 0}, {3840, 2160, 3660, 0}}}, 5});
     const auto pair = [&](float right_x) {
-        return Project(geometry, {{0, DetectionClass::kPerson, DetectionRole::kUnknown,
-                                   {3700, 900, 40, 100}, 0.9F},
-                                  {1, DetectionClass::kPerson, DetectionRole::kUnknown,
-                                   {right_x, 903, 40, 100}, 0.8F}});
+        return Project(
+            geometry,
+            {{0, DetectionClass::kPerson, DetectionRole::kUnknown, {3700, 900, 40, 100}, 0.9F},
+             {1, DetectionClass::kPerson, DetectionRole::kUnknown, {right_x, 903, 40, 100}, 0.8F}});
     };
     EXPECT_EQ(FuseSplitViews(pair(45), geometry).size(), 1);
     EXPECT_EQ(FuseSplitViews(pair(80), geometry).size(), 2);
@@ -366,13 +364,11 @@ TEST(VisionSplitFusion, JitterWithinToleranceMergesButDistantNeighbourDoesNot) {
 TEST(VisionSplitFusion, ThreeViewCompetitionMergesOnlyClearBestPair) {
     const auto geometry = SplitGeometry();
     // a8556b0 case: exact A (cam 0) / B (cam 1) plus nearby distinct C (cam 0).
-    const auto views =
-        Project(geometry, {{0, DetectionClass::kPerson, DetectionRole::kUnknown,
-                            {3700, 900, 40, 100}, 0.9F},
-                           {1, DetectionClass::kPerson, DetectionRole::kUnknown,
-                            {40, 900, 40, 100}, 0.8F},
-                           {0, DetectionClass::kPerson, DetectionRole::kUnknown,
-                            {3712, 902, 40, 100}, 0.95F}});
+    const auto views = Project(
+        geometry,
+        {{0, DetectionClass::kPerson, DetectionRole::kUnknown, {3700, 900, 40, 100}, 0.9F},
+         {1, DetectionClass::kPerson, DetectionRole::kUnknown, {40, 900, 40, 100}, 0.8F},
+         {0, DetectionClass::kPerson, DetectionRole::kUnknown, {3712, 902, 40, 100}, 0.95F}});
     ASSERT_EQ(views.size(), 3);
     const auto fused = FuseSplitViews(views, geometry);
     ASSERT_EQ(fused.size(), 2);
@@ -383,25 +379,46 @@ TEST(VisionSplitFusion, ThreeViewCompetitionMergesOnlyClearBestPair) {
 
 TEST(VisionSplitFusion, ThreeViewCompetitionWithoutMarginAbstains) {
     const auto geometry = SplitGeometry();
-    const auto views =
-        Project(geometry, {{0, DetectionClass::kPerson, DetectionRole::kUnknown,
-                            {3700, 900, 40, 100}, 0.9F},
-                           {1, DetectionClass::kPerson, DetectionRole::kUnknown,
-                            {41, 900, 40, 100}, 0.8F},
-                           {0, DetectionClass::kPerson, DetectionRole::kUnknown,
-                            {3702, 900, 40, 100}, 0.95F}});
+    const auto views = Project(
+        geometry,
+        {{0, DetectionClass::kPerson, DetectionRole::kUnknown, {3700, 900, 40, 100}, 0.9F},
+         {1, DetectionClass::kPerson, DetectionRole::kUnknown, {41, 900, 40, 100}, 0.8F},
+         {0, DetectionClass::kPerson, DetectionRole::kUnknown, {3702, 900, 40, 100}, 0.95F}});
     ASSERT_EQ(views.size(), 3);
     EXPECT_EQ(FuseSplitViews(views, geometry).size(), 3);
 }
 
 TEST(VisionSplitFusion, SameCameraObservationsAreNeverMerged) {
     const auto geometry = SplitGeometry();
-    const auto views =
-        Project(geometry, {{0, DetectionClass::kPerson, DetectionRole::kUnknown,
-                            {3700, 900, 40, 100}, 0.9F},
-                           {0, DetectionClass::kPerson, DetectionRole::kUnknown,
-                            {3700, 900, 40, 100}, 0.8F}});
+    const auto views = Project(
+        geometry,
+        {{0, DetectionClass::kPerson, DetectionRole::kUnknown, {3700, 900, 40, 100}, 0.9F},
+         {0, DetectionClass::kPerson, DetectionRole::kUnknown, {3700, 900, 40, 100}, 0.8F}});
     EXPECT_EQ(FuseSplitViews(views, geometry).size(), 2);
+}
+
+TEST(VisionSplitFusion, ClippedSliverAgreeingOnEveryUnclippedEdgeIsTheDuplicate) {
+    const auto geometry = SplitGeometry();
+    // Declared exact geometry: camera 1's sliver ends exactly where camera 0's full view ends.
+    const auto views =
+        Project(geometry,
+                {{0, DetectionClass::kPerson, DetectionRole::kUnknown, {3620, 900, 50, 120}, 0.9F},
+                 {1, DetectionClass::kPerson, DetectionRole::kUnknown, {0, 900, 10, 120}, 0.8F}});
+    ASSERT_EQ(views.size(), 2);
+    const auto fused = FuseSplitViews(views, geometry);
+    ASSERT_EQ(fused.size(), 1);
+    EXPECT_EQ(fused.front().camera, 0);
+}
+
+TEST(VisionSplitFusion, DifferentKnownRolesAndBallsAreNotMerged) {
+    const auto geometry = SplitGeometry();
+    const auto views = Project(
+        geometry, {{0, DetectionClass::kPerson, DetectionRole::kPlayer, {3700, 900, 40, 100}, 0.9F},
+                   {1, DetectionClass::kPerson, DetectionRole::kReferee, {40, 900, 40, 100}, 0.8F},
+                   {0, DetectionClass::kBall, DetectionRole::kUnknown, {3750, 950, 20, 20}, 0.9F},
+                   {1, DetectionClass::kBall, DetectionRole::kUnknown, {90, 950, 20, 20}, 0.8F}});
+    ASSERT_EQ(views.size(), 4);
+    EXPECT_EQ(FuseSplitViews(views, geometry).size(), 4);
 }
 
 // NOLINTEND(readability-magic-numbers)

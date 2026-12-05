@@ -31,7 +31,8 @@ class ReplaySplitGeometry final : public ICameraGeometry {
         if (metadata_.width != kPanoramaWidth || metadata_.height != kPanoramaHeight ||
             !std::isfinite(metadata_.max_reprojection_error_px) ||
             metadata_.max_reprojection_error_px < 0 ||
-            !std::isfinite(metadata_.observation_jitter_px) || metadata_.observation_jitter_px < 0 || left.width != kCameraWidth ||
+            !std::isfinite(metadata_.observation_jitter_px) ||
+            metadata_.observation_jitter_px < 0 || left.width != kCameraWidth ||
             left.height != kPanoramaHeight || left.offset_x != 0 || left.offset_y != 0 ||
             right.width != kCameraWidth || right.height != kPanoramaHeight ||
             right.offset_x != kRightOffset || right.offset_y != 0) {

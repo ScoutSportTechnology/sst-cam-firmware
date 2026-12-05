@@ -68,6 +68,18 @@ TEST(VisionReplayEvaluation, V2HeaderRequiresValidatedExactSplit) {
                       std::string("\"max_reprojection_error_px\":0").size(),
                       "\"max_reprojection_error_px\":1e999");
     EXPECT_THROW(parse(nonfinite), std::invalid_argument);
+    const auto with_jitter = [&](const std::string& jitter) {
+        auto declared = valid;
+        declared.replace(declared.find("\"params\":{}"), std::string("\"params\":{}").size(),
+                         R"("params":{"jitter_px":)" + jitter + "}");
+        return declared;
+    };
+    const auto jittered = parse(with_jitter("5.0"));
+    ASSERT_TRUE(jittered.has_value());
+    EXPECT_FLOAT_EQ(jittered.value().observation_jitter_px, 5.0F);
+    for (const auto* bad : {"-1", "51", "1e300", "\"5\""}) {
+        EXPECT_THROW(parse(with_jitter(bad)), std::invalid_argument) << bad;
+    }
 }
 
 TEST(VisionReplayEvaluation, MetadataOnlyEvaluatorProjectsRightCameraExactly) {
