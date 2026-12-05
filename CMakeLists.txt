@@ -325,6 +325,12 @@ target_link_libraries(sst_cam_firmware PRIVATE
     sst_cam_firmware_internal_libs
 )
 
+add_executable(sst_vision_evaluate tools/vision/evaluate.cpp)
+target_link_libraries(sst_vision_evaluate PRIVATE sst_cam_firmware_internal_libs)
+
+add_executable(sst_vision_seam_audit tools/vision/seam-audit.cpp)
+target_link_libraries(sst_vision_seam_audit PRIVATE sst_cam_firmware_internal_libs)
+
 # ============================================================
 # Tests (Conan-provided GTest if enabled)
 # ============================================================

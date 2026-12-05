@@ -36,6 +36,47 @@ auto ParseRole(const std::string& value) -> DetectionRole {
     }
     throw std::invalid_argument("unsupported detection role: " + value);
 }
+
+[[nodiscard]] auto ParseSplitMetadata(const json& header) -> ReplaySplitMetadata {
+    const auto& declared = header.at("geometry");
+    if (!declared.at("cameras").is_array() || declared.at("cameras").size() != 2 ||
+        !declared.at("width").is_number_integer() || !declared.at("height").is_number_integer() ||
+        !declared.at("max_reprojection_error_px").is_number()) {
+        throw std::invalid_argument("invalid replay split metadata");
+    }
+    ReplaySplitMetadata metadata{declared.at("width").get<int>(),
+                                 declared.at("height").get<int>(),
+                                 declared.at("max_reprojection_error_px").get<float>(),
+                                 {},
+                                 0};
+    // Noisy replays declare their synthetic localisation jitter in params.
+    const auto& params = header.at("params");
+    if (params.contains("jitter_px")) {
+        // A huge declared jitter would let fusion merge almost anything; cap before narrowing.
+        constexpr double kMaxJitterPx = 50.0;
+        const auto& jitter = params.at("jitter_px");
+        if (!jitter.is_number() || jitter.get<double>() < 0 ||
+            jitter.get<double>() > kMaxJitterPx) {
+            throw std::invalid_argument("invalid replay jitter metadata");
+        }
+        metadata.observation_jitter_px = static_cast<float>(jitter.get<double>());
+    }
+    for (int camera = 0; camera < 2; ++camera) {
+        const auto& item = declared.at("cameras").at(camera);
+        if (!item.at("id").is_number_integer() || item.at("id").get<int>() != camera ||
+            !item.at("width").is_number_integer() || !item.at("height").is_number_integer() ||
+            !item.at("offset_x").is_number_integer() || !item.at("offset_y").is_number_integer() ||
+            item.at("width") != header.at("cameras").at(camera).at("width") ||
+            item.at("height") != header.at("cameras").at(camera).at("height")) {
+            throw std::invalid_argument("invalid replay split camera metadata");
+        }
+        metadata.cameras[static_cast<std::size_t>(camera)] = {
+            item.at("width").get<int>(), item.at("height").get<int>(),
+            item.at("offset_x").get<int>(), item.at("offset_y").get<int>()};
+    }
+    ReplaySplitGeometry validated(metadata);
+    return metadata;
+}
 }  // namespace
 
 ReplayDetector::ReplayDetector(std::istream& input) {
@@ -45,7 +86,8 @@ ReplayDetector::ReplayDetector(std::istream& input) {
             throw std::invalid_argument("missing replay header");
         }
         const auto header = json::parse(line);
-        if (header.at("schema_version") != 1 || !header.at("source").is_string() ||
+        const auto version = header.at("schema_version").get<int>();
+        if ((version != 1 && version != 2) || !header.at("source").is_string() ||
             !header.at("params").is_object() || !header.at("cameras").is_array() ||
             header.at("cameras").size() != 2) {
             throw std::invalid_argument("invalid replay header");
@@ -56,6 +98,9 @@ ReplayDetector::ReplayDetector(std::istream& input) {
                 declared.at("height") != kHeight) {
                 throw std::invalid_argument("invalid replay camera geometry");
             }
+        }
+        if (version == 2) {
+            geometry_ = ParseSplitMetadata(header);
         }
         while (std::getline(input, line)) {
             const auto record = json::parse(line);
