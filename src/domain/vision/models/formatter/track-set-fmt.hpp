@@ -2,8 +2,8 @@
 
 #include <fmt/format.h>
 
-#include "domain/vision/models/track-set.hpp"
 #include "domain/vision/models/formatter/detection-box-fmt.hpp"  // IWYU pragma: keep
+#include "domain/vision/models/track-set.hpp"
 
 template <>
 struct fmt::formatter<sst::vision::Track> {

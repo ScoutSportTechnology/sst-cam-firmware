@@ -2,8 +2,8 @@
 
 #include <fmt/format.h>
 
-#include "domain/vision/models/projected-detection.hpp"
 #include "domain/vision/models/formatter/detection-box-fmt.hpp"  // IWYU pragma: keep
+#include "domain/vision/models/projected-detection.hpp"
 
 template <>
 struct fmt::formatter<sst::vision::ProjectedDetection> {
@@ -11,7 +11,8 @@ struct fmt::formatter<sst::vision::ProjectedDetection> {
 
     template <typename FormatContext>
     auto format(const sst::vision::ProjectedDetection& detection, FormatContext& ctx) const {
-        return fmt::format_to(ctx.out(), "ProjectedDetection{{camera={}, class={}, box={}, confidence={}}}",
+        return fmt::format_to(ctx.out(),
+                              "ProjectedDetection{{camera={}, class={}, box={}, confidence={}}}",
                               detection.camera, static_cast<int>(detection.kind), detection.box,
                               detection.confidence);
     }
