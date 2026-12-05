@@ -93,3 +93,31 @@ The ten **new, separately named schema-v2** detector replays declare the exact s
 All ten schema-v2 metric objects, including **every pose sample**, exactly equal their separately preserved `*-bytetrack-e035803.metrics.json` v1 results (not merely rounded table values). For the four oracle/RF crop traces, all 900 pose samples per trace are equal, including frame 150/450/750/1050/1350 source/pose timestamps and crop coordinates: existing `crops-v2/` PNGs and attribution remain valid and were **not** regenerated. Each run has 900 frames, 19,800 GT instances, 22 GT tracks and 1,799 output ticks. No score improvement is attributable to the explicit geometry metadata without shipped fusion.
 
 **Residual single-view diagnosis (read-only):** In the existing unsplit-panorama oracle ablation, 117093 had 14 switches (10 reciprocal swaps across five sampled pairs of distinct overlapping GT people; four unknown/mixed switches for GT 22 at pairs 643/645/648/650), while 118575 had 20 (all 20 reciprocal swaps across ten sampled pairs). For example, at 118575 pair 38, GT IDs 13/14 have closely overlapping source boxes `(2539,152,19,27)` and `(2536,148,16,30)` and exchange tracker IDs 13/14; at 117093 pair 425, GT IDs 8/19 overlap and exchange IDs 8/19. These events happen **without** a synthetic split, so seam-only suppression cannot resolve them. The event auditor observes GT matches and output boxes, not internal assignment decisions; it cannot prove a particular Kalman prediction or Hungarian edge caused each swap. No speculative association change was made. The exact-split results remain **NEEDS_REVIEW**: ~zero oracle and <50 noisy-5%-switch targets are unmet, and no-worse continuity against the older nearest-center oracle baseline fails for 117093. This test does not establish real-rig calibration, ball correctness or 15 Hz device throughput; no Jetson test or tracker PR was performed.
+
+## Edge-aware split fusion (2026-12-05; `43788f8`)
+
+**Rule (Raul, 2026-12-04):** with declared split geometry, both camera views are projected into the panorama and a cross-camera person pair is a duplicate candidate only when the boxes agree within the declared reprojection error plus 1 px rounding plus 3× the replay's declared per-axis jitter (`params.jitter_px`, validated 0..50 px). Edges touching a camera frame edge are clipped: only unclipped edges are compared, and a clipped edge only bounds the other view's edge from one side; at least one horizontal and one vertical edge must be seen by both. Candidates are paired one-to-one (Hungarian); a pair merges only when every other candidate for either view is at least 4 px worse, else all views are kept. Same-camera observations, different known roles and balls are never merged. The kept view is the less clipped, then larger, then more confident one. This replaces the "exact coincidence keeps both" rule for `ReplaySplitGeometry` only; hardware `RigEstimateGeometry` declares no reprojection error and keeps the previous `FusePersons` path unchanged. Detector and director are unchanged.
+
+Same ten schema-v2 inputs, GT and test-preset evaluator as the table above (`/root/setup/vision-p2-tracker/replays-v2/*-edge-43788f8.metrics.json`; `67fa188` gave identical values):
+
+| Clip | Input | Matched / 19,800 | ID switches (before → now) | Mean normalized pose jerk | Horizontal edge ticks / 1,799 | Ball-track observations / 900 |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 117093 | Oracle | 19,795 | 125 → **14** | 55.47 | 410 | 0 |
+| 117093 | Noisy 5% misses | 19,455 | 593 → **408** | 70.17 | 403 | 0 |
+| 117093 | Noisy 15% misses | 19,285 | 507 → 361 | 67.37 | 427 | 0 |
+| 117093 | Noisy 30% misses | 18,619 | 622 → 471 | 75.01 | 414 | 0 |
+| 117093 | RF-DETR Small CPU, untiled | 13,085 | 224 → **289** | 88.04 | 3 | 900 |
+| 118575 | Oracle | 19,800 | 345 → **20** | 47.85 | 0 | 0 |
+| 118575 | Noisy 5% misses | 19,427 | 609 → **231** | 69.92 | 0 | 0 |
+| 118575 | Noisy 15% misses | 19,168 | 605 → 274 | 73.32 | 0 | 0 |
+| 118575 | Noisy 30% misses | 18,613 | 617 → 297 | 76.04 | 0 | 0 |
+| 118575 | RF-DETR Small CPU, untiled | 10,054 | 62 → **142** | 66.39 | 19 | 897 |
+
+**Against the targets (NEEDS_REVIEW):**
+
+- **Oracle ~0:** split oracle now equals the unsplit-panorama oracle baseline exactly, 14/20 switches and 19,795/19,800 matched. The seam no longer adds switches; the remaining 14/20 are the single-view close-player swaps diagnosed above, which fusion cannot fix.
+- **Noisy 5% <50:** not met (408/231). A diagnostic noisy *unsplit* panorama control (same seed-42 noise model, 5% misses, 5 px jitter, two false positives per frame, no split; `*-noisy-miss0.05-panorama-control.audit.json`) scores 351/210 switches and 19,484/19,430 matched. So most remaining noisy switches come from the tracker's association under noise, not the seam; the split still adds ~57/21 switches and loses 29/3 matches versus that control. Noisy 5% matched also falls slightly versus the old split (19,459→19,455, 19,453→19,427).
+- **No GT match lost vs the panorama baseline:** holds for oracle; does not hold for noisy 5% (see above).
+- **RF regressed** (224/62 → 289/142 switches, matched slightly up). RF replays declare no jitter, so the tolerance is ~1 px and real detector duplicates rarely qualify; partial fusion changes which duplicates survive. Declaring a measured detector jitter is a decision for Raul.
+
+**Known limits:** two close players both seen by both cameras (2×2) abstain within the 4 px margin, so both pairs stay duplicated (safe failure). In a frame where camera 0 misses a seam player, a camera-0-only neighbour whose unclipped edges fall within tolerance of that player's camera-1 sliver could absorb the sliver; this needs nonzero declared jitter and is not guarded. Regressions: `VisionSplitFusion.*` (exact duplicate, clipped duplicate, clipped distinct sliver, exact clipped sliver, jitter inside/outside tolerance, three-view a8556b0 case with and without margin, same-camera, roles and balls) and `VisionTracker.SplitPlayerCrossingSeamBothWaysKeepsOneId` / `SplitCloseSameCameraPlayersStaySeparate`. `just ci changed` passed 116/116 runnable suites (7 m 03 s). Pose crops in `crops-v2/` were not regenerated and no longer match these pose traces. No Jetson, no PR.
