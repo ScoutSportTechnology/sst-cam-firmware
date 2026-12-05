@@ -238,6 +238,82 @@ TEST(VisionGeometry, OneSidedPredictedIdentityDoesNotGetErasedBySeamPair) {
     EXPECT_EQ(FusePersons({left.value(), right.value()}, predictions).size(), 2);
 }
 
+TEST(VisionGeometry, ReplaySplitFusesOnlyUniqueNonidenticalProjectedViewsInEitherOrder) {
+    ReplaySplitGeometry geometry({7500, 2160, 4, {{{3840, 2160, 0, 0}, {3840, 2160, 3660, 0}}}});
+    const auto left = geometry.ToPanorama(
+        {0, DetectionClass::kPerson, DetectionRole::kPlayer, {3700, 900, 80, 160}, 0.7F});
+    const auto right = geometry.ToPanorama(
+        {1, DetectionClass::kPerson, DetectionRole::kPlayer, {42, 900, 80, 160}, 0.9F});
+    if (!left || !right) {
+        FAIL() << "Projection failed";
+        return;
+    }
+    for (const auto& views : {std::vector<ProjectedDetection>{*left, *right},
+                              std::vector<ProjectedDetection>{*right, *left}}) {
+        const auto fused = FusePersons(views, {}, &geometry);
+        ASSERT_EQ(fused.size(), 1);
+        EXPECT_EQ(fused.front().camera, 1);
+    }
+    const auto outside = geometry.ToPanorama(
+        {1, DetectionClass::kPerson, DetectionRole::kPlayer, {45, 900, 80, 160}, 0.9F});
+    if (!outside) {
+        FAIL() << "Projection failed";
+        return;
+    }
+    EXPECT_EQ(FusePersons({*left, *outside}, {}, &geometry).size(), 2);
+}
+
+TEST(VisionGeometry, ReplaySplitNeverFusesExactCoincidenceOrCompetingPartners) {
+    ReplaySplitGeometry geometry({7500, 2160, 4, {{{3840, 2160, 0, 0}, {3840, 2160, 3660, 0}}}});
+    const auto left = geometry.ToPanorama(
+        {0, DetectionClass::kPerson, DetectionRole::kPlayer, {3700, 900, 80, 160}, 0.8F});
+    const auto identical = geometry.ToPanorama(
+        {1, DetectionClass::kPerson, DetectionRole::kPlayer, {40, 900, 80, 160}, 0.9F});
+    const auto near = geometry.ToPanorama(
+        {1, DetectionClass::kPerson, DetectionRole::kPlayer, {42, 900, 80, 160}, 0.9F});
+    if (!left || !identical || !near) {
+        FAIL() << "Projection failed";
+        return;
+    }
+    EXPECT_EQ(FusePersons({*left, *identical}, {}, &geometry).size(), 2);
+    EXPECT_EQ(FusePersons({*left, *identical, *near}, {}, &geometry).size(), 3);
+    EXPECT_EQ(FusePersons({*near, *identical, *left}, {}, &geometry).size(), 3);
+}
+
+TEST(VisionGeometry, ReplaySplitPrefersUnclippedFullViewOverHigherConfidenceSliver) {
+    ReplaySplitGeometry geometry({7500, 2160, 0, {{{3840, 2160, 0, 0}, {3840, 2160, 3660, 0}}}});
+    const auto full = geometry.ToPanorama(
+        {0, DetectionClass::kPerson, DetectionRole::kPlayer, {3585, 933, 128, 213}, 0.72F});
+    const auto sliver = geometry.ToPanorama(
+        {1, DetectionClass::kPerson, DetectionRole::kPlayer, {0, 933, 53, 213}, 0.99F});
+    if (!full || !sliver) {
+        FAIL() << "Projection failed";
+        return;
+    }
+    const auto fused = FusePersons({*sliver, *full}, {}, &geometry);
+    ASSERT_EQ(fused.size(), 1);
+    EXPECT_EQ(fused.front().camera, 0);
+}
+
+TEST(VisionGeometry, ReplaySplitKeepsDistinctClosePlayersAndConflictingPredictions) {
+    ReplaySplitGeometry geometry({7500, 2160, 4, {{{3840, 2160, 0, 0}, {3840, 2160, 3660, 0}}}});
+    const auto left = geometry.ToPanorama(
+        {0, DetectionClass::kPerson, DetectionRole::kPlayer, {3700, 900, 80, 160}, 0.8F});
+    const auto distinct = geometry.ToPanorama(
+        {1, DetectionClass::kPerson, DetectionRole::kPlayer, {46, 900, 80, 160}, 0.9F});
+    const auto near = geometry.ToPanorama(
+        {1, DetectionClass::kPerson, DetectionRole::kPlayer, {42, 900, 80, 160}, 0.9F});
+    if (!left || !distinct || !near) {
+        FAIL() << "Projection failed";
+        return;
+    }
+    EXPECT_EQ(FusePersons({*left, *distinct}, {}, &geometry).size(), 2);
+    const std::vector<Track> established{
+        {1, DetectionClass::kPerson, {3680, 900, 80, 160}, 0, 0, 0.9F},
+        {2, DetectionClass::kPerson, {3730, 900, 80, 160}, 0, 0, 0.9F}};
+    EXPECT_EQ(FusePersons({*left, *near}, established, &geometry).size(), 2);
+}
+
 TEST(VisionGeometry, BallCrossCameraDedupeKeepsExistingHighConfidenceChoice) {
     RigEstimateGeometry geometry;
     const auto left = geometry.ToPanorama(

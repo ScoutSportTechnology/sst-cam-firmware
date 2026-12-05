@@ -69,7 +69,7 @@ auto Tracker::Update(const DetectionSet& detections) -> TrackSet {
             predicted.push_back(track);
         }
     }
-    auto person_views = FusePersons(projected, predicted);
+    auto person_views = FusePersons(projected, predicted, &geometry_);
     auto ball_views = Dedupe(std::move(projected));
     UpdatePersons(person_views, detections.sensor_timestamp_ns);
     UpdateClass(
