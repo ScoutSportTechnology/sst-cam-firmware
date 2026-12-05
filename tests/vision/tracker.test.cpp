@@ -2,8 +2,12 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cmath>
+#include <optional>
+#include <vector>
 
+#include "adapters/vision/replay-split-geometry.hpp"
 #include "adapters/vision/rig-estimate-geometry.hpp"
 #include "domain/vision/services/evaluation.hpp"
 
@@ -787,6 +791,60 @@ TEST(VisionTracker, RetainsTwoIdsThroughCrossingWithReversedDetectionOrder) {
     EXPECT_EQ(crossed.persons[1].id, right_id);
     EXPECT_NEAR(crossed.persons[0].box.x, 1120, 4);
     EXPECT_NEAR(crossed.persons[1].box.x, 1080, 4);
+}
+
+// Splits a panorama box into the clipped camera views the replay generator would emit.
+auto SplitViews(DetectionBox box) -> std::vector<Detection> {
+    std::vector<Detection> views;
+    for (const std::uint16_t camera : {0, 1}) {
+        const float offset = camera == 0 ? 0 : 3660;
+        const float left = std::max(0.0F, box.x - offset);
+        const float right = std::min(3840.0F, box.x + box.w - offset);
+        if (right > left) {
+            views.push_back({camera, DetectionClass::kPerson, DetectionRole::kUnknown,
+                             {left, box.y, right - left, box.h}, 1.0F});
+        }
+    }
+    return views;
+}
+
+TEST(VisionTracker, SplitPlayerCrossingSeamBothWaysKeepsOneId) {
+    ReplaySplitGeometry geometry({7500, 2160, 0, {{{3840, 2160, 0, 0}, {3840, 2160, 3660, 0}}}, 0});
+    Tracker tracker(geometry);
+    std::optional<std::uint64_t> identity;
+    std::uint64_t pair = 0;
+    const auto step = [&](float x) {
+        ++pair;
+        const auto tracks = tracker.Update(
+            {pair, 1'000'000'000 + pair * 66'666'667, "oracle", 0, SplitViews({x, 900, 40, 100})});
+        ASSERT_EQ(tracks.persons.size(), 1) << "x=" << x;
+        if (!identity) {
+            identity = tracks.persons.front().id;
+        }
+        EXPECT_EQ(tracks.persons.front().id, *identity) << "x=" << x;
+    };
+    for (float x = 3560; x <= 3940; x += 10) {
+        step(x);
+    }
+    for (float x = 3940; x >= 3560; x -= 10) {
+        step(x);
+    }
+}
+
+TEST(VisionTracker, SplitCloseSameCameraPlayersStaySeparate) {
+    ReplaySplitGeometry geometry({7500, 2160, 0, {{{3840, 2160, 0, 0}, {3840, 2160, 3660, 0}}}, 0});
+    Tracker tracker(geometry);
+    for (std::uint64_t pair = 1; pair <= 4; ++pair) {
+        const auto tracks = tracker.Update(
+            {pair,
+             1'000'000'000 + pair * 66'666'667,
+             "oracle",
+             0,
+             {{0, DetectionClass::kPerson, DetectionRole::kUnknown, {1000, 900, 40, 100}, 1.0F},
+              {0, DetectionClass::kPerson, DetectionRole::kUnknown, {1006, 901, 40, 100}, 1.0F}}});
+        ASSERT_EQ(tracks.persons.size(), 2);
+        EXPECT_NE(tracks.persons[0].id, tracks.persons[1].id);
+    }
 }
 
 // NOLINTEND(readability-magic-numbers)

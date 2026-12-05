@@ -47,7 +47,16 @@ auto ParseRole(const std::string& value) -> DetectionRole {
     ReplaySplitMetadata metadata{declared.at("width").get<int>(),
                                  declared.at("height").get<int>(),
                                  declared.at("max_reprojection_error_px").get<float>(),
-                                 {}};
+                                 {},
+                                 0};
+    // Noisy replays declare their synthetic localisation jitter in params.
+    const auto& params = header.at("params");
+    if (params.contains("jitter_px")) {
+        if (!params.at("jitter_px").is_number()) {
+            throw std::invalid_argument("invalid replay jitter metadata");
+        }
+        metadata.observation_jitter_px = params.at("jitter_px").get<float>();
+    }
     for (int camera = 0; camera < 2; ++camera) {
         const auto& item = declared.at("cameras").at(camera);
         if (!item.at("id").is_number_integer() || item.at("id").get<int>() != camera ||

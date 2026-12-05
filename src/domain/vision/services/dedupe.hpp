@@ -1,12 +1,16 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <optional>
 #include <ranges>
 #include <vector>
 
+#include "domain/vision/services/assignment.hpp"
 #include "domain/vision/models/projected-detection.hpp"
 #include "domain/vision/models/track-set.hpp"
+#include "vision/ports/camera-geometry.hpp"
 
 namespace sst::vision {
 
@@ -163,6 +167,146 @@ constexpr float kHalf = 0.5F;
                     : detections[left].confidence >= detections[right].confidence;
             removed[keep_left ? right : left] = true;
         }
+    }
+    std::vector<ProjectedDetection> fused;
+    for (std::size_t index = 0; index < detections.size(); ++index) {
+        if (!removed[index]) {
+            fused.push_back(detections[index]);
+        }
+    }
+    return fused;
+}
+
+namespace detail {
+struct SplitView {
+    std::array<float, 4> edges;  // left, top, right, bottom in panorama pixels
+    std::array<bool, 4> clipped;
+};
+
+[[nodiscard]] inline auto ToSplitView(const ProjectedDetection& detection,
+                                      const CameraFrameBounds& bounds) -> SplitView {
+    constexpr float kEdgeEpsilon = 0.5F;
+    const auto& box = detection.box;
+    const auto left = static_cast<float>(bounds.offset_x);
+    const auto top = static_cast<float>(bounds.offset_y);
+    const float right = left + static_cast<float>(bounds.width);
+    const float bottom = top + static_cast<float>(bounds.height);
+    return {{box.x, box.y, box.x + box.w, box.y + box.h},
+            {box.x <= left + kEdgeEpsilon, box.y <= top + kEdgeEpsilon,
+             box.x + box.w >= right - kEdgeEpsilon, box.y + box.h >= bottom - kEdgeEpsilon}};
+}
+
+// Worst disagreement over edges both views see; a clipped edge only bounds the other view's
+// edge from one side. Needs one horizontal and one vertical edge seen by both, else no evidence.
+[[nodiscard]] inline auto SplitResidual(const SplitView& first, const SplitView& second)
+    -> std::optional<float> {
+    constexpr std::size_t kSides = 4;
+    constexpr std::size_t kFarSide = 2;
+    float worst = 0;
+    std::array<bool, 2> compared{false, false};
+    for (std::size_t side = 0; side < kSides; ++side) {
+        const float sign = side < kFarSide ? 1.0F : -1.0F;
+        const float delta = first.edges.at(side) - second.edges.at(side);
+        if (!first.clipped.at(side) && !second.clipped.at(side)) {
+            worst = std::max(worst, std::abs(delta));
+            compared.at(side % 2) = true;
+        } else if (first.clipped.at(side) != second.clipped.at(side)) {
+            // The clipped edge hides the true extent, which lies beyond the frame edge.
+            worst = std::max(worst, (first.clipped.at(side) ? -delta : delta) * sign);
+        }
+    }
+    if (!compared[0] || !compared[1]) {
+        return std::nullopt;
+    }
+    return worst;
+}
+
+[[nodiscard]] inline auto ClippedSides(const SplitView& view) -> std::ptrdiff_t {
+    return std::ranges::count(view.clipped, true);
+}
+}  // namespace detail
+
+// Cross-camera person fusion for geometry with declared bounds and reprojection error.
+[[nodiscard]] inline auto FuseSplitViews(std::vector<ProjectedDetection> detections,
+                                         const ICameraGeometry& geometry)
+    -> std::vector<ProjectedDetection> {
+    constexpr float kRoundingPx = 1.0F;
+    // Two independently jittered views differ by sqrt(2) sigma per axis; 3 sigma keeps ~95%.
+    constexpr float kJitterSigmas = 3.0F;
+    constexpr float kCompetitionMarginPx = 4.0F;
+    const float tolerance = geometry.MaxReprojectionErrorPx().value_or(0.0F) + kRoundingPx +
+                            kJitterSigmas * geometry.ObservationJitterPx();
+    std::vector<std::size_t> rows;
+    std::vector<std::size_t> columns;
+    std::vector<detail::SplitView> views(detections.size());
+    for (std::size_t index = 0; index < detections.size(); ++index) {
+        const auto& detection = detections[index];
+        const auto bounds = geometry.CameraBounds(detection.camera);
+        if (detection.kind != DetectionClass::kPerson || !bounds || detection.camera > 1) {
+            continue;
+        }
+        views[index] = detail::ToSplitView(detection, *bounds);
+        (detection.camera == 0 ? rows : columns).push_back(index);
+    }
+    if (rows.empty() || columns.empty()) {
+        return detections;
+    }
+    std::vector<std::vector<std::optional<float>>> residuals(
+        rows.size(), std::vector<std::optional<float>>(columns.size()));
+    std::vector<std::vector<double>> scores(rows.size(),
+                                            std::vector<double>(columns.size() + rows.size(), 0));
+    for (std::size_t row = 0; row < rows.size(); ++row) {
+        for (std::size_t column = 0; column < columns.size(); ++column) {
+            const auto& first = detections[rows[row]];
+            const auto& second = detections[columns[column]];
+            if (first.role != second.role && first.role != DetectionRole::kUnknown &&
+                second.role != DetectionRole::kUnknown) {
+                continue;
+            }
+            const auto residual =
+                detail::SplitResidual(views[rows[row]], views[columns[column]]);
+            if (residual && *residual <= tolerance) {
+                residuals[row][column] = residual;
+                scores[row][column] = static_cast<double>(tolerance - *residual) + 1.0;
+            }
+        }
+    }
+    const auto assignment = BestAssignment(scores);
+    std::vector<bool> removed(detections.size(), false);
+    for (std::size_t column = 0; column < columns.size(); ++column) {
+        const auto assigned = assignment[column + 1];
+        if (assigned == 0 || !residuals[assigned - 1][column]) {
+            continue;
+        }
+        const auto row = assigned - 1;
+        const float best = *residuals[row][column];
+        // Any other view competing for either side needs a clear margin, else keep all.
+        bool contested = false;
+        for (std::size_t other = 0; other < columns.size(); ++other) {
+            const auto& residual = residuals[row][other];
+            contested = contested || (other != column && residual &&
+                                      *residual - best < kCompetitionMarginPx);
+        }
+        for (std::size_t other = 0; other < rows.size(); ++other) {
+            const auto& residual = residuals[other][column];
+            contested = contested ||
+                        (other != row && residual && *residual - best < kCompetitionMarginPx);
+        }
+        if (contested) {
+            continue;
+        }
+        const auto first = rows[row];
+        const auto second = columns[column];
+        const auto first_clipped = detail::ClippedSides(views[first]);
+        const auto second_clipped = detail::ClippedSides(views[second]);
+        const auto first_area = detections[first].box.w * detections[first].box.h;
+        const auto second_area = detections[second].box.w * detections[second].box.h;
+        const bool keep_first =
+            first_clipped != second_clipped ? first_clipped < second_clipped
+            : first_area != second_area     ? first_area > second_area
+                                            : detections[first].confidence >=
+                                                  detections[second].confidence;
+        removed[keep_first ? second : first] = true;
     }
     std::vector<ProjectedDetection> fused;
     for (std::size_t index = 0; index < detections.size(); ++index) {
