@@ -131,7 +131,8 @@ auto Run(const std::filesystem::path& replay, const std::filesystem::path& truth
     }
     const auto header = Read(record), gt_header = Read(annotation);
     if ((header.at("schema_version") != 1 && header.at("schema_version") != 2) ||
-        (header.at("source") != "oracle" && header.at("source") != "noisy") ||
+        (header.at("source") != "oracle" && header.at("source") != "noisy" &&
+         header.at("source") != "rf-detr-small-cpu") ||
         gt_header.at("schema_version") != 1 || gt_header.at("frame_width") != 4096 ||
         gt_header.at("frame_height") != 1080) {
         throw std::invalid_argument("unsupported replay or truth");
@@ -184,18 +185,20 @@ auto Run(const std::filesystem::path& replay, const std::filesystem::path& truth
             throw std::invalid_argument("replay pair source mismatch");
         }
         for (const auto& item : row.at("detections")) {
-            if (item.at("class") != "person" || item.at("role") != "unknown") {
-                throw std::invalid_argument("expected person detection");
+            const auto& kind = item.at("class");
+            if ((kind != "person" && kind != "ball") || item.at("role") != "unknown") {
+                throw std::invalid_argument("expected person or ball detection");
             }
             const auto camera = item.at("camera").get<int>();
             if (camera < 0 || camera > 1) {
                 throw std::invalid_argument("invalid camera");
             }
-            Detection detection{.camera = static_cast<std::uint16_t>(camera),
-                                .kind = DetectionClass::kPerson,
-                                .role = DetectionRole::kUnknown,
-                                .box = Box(item.at("box")),
-                                .confidence = item.at("confidence").get<float>()};
+            Detection detection{
+                .camera = static_cast<std::uint16_t>(camera),
+                .kind = kind == "person" ? DetectionClass::kPerson : DetectionClass::kBall,
+                .role = DetectionRole::kUnknown,
+                .box = Box(item.at("box")),
+                .confidence = item.at("confidence").get<float>()};
             if (!(header.at("schema_version") == 2 ? geometry.ToPanorama(detection)
                                                    : legacy_geometry.ToPanorama(detection))) {
                 throw std::invalid_argument("invalid detection geometry");
