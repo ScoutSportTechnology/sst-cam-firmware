@@ -144,6 +144,103 @@ def generate_noisy(mot_path, match, frames, output, *, seed, miss_rate=0.15,
             write_line(stream, record(frame, "noisy", detections))
 
 
+def generate_calibrated(mot_path, match, frames, output, *, seed, profile, profile_root):
+    """Sample camera-specific misses, temporally correlated box errors and unmatched boxes."""
+    if profile.get("schema_version") != 1 or profile.get("clip") != match:
+        raise ValueError("calibration profile does not match clip")
+    rng = random.Random(seed)
+    selected = sorted(set(frames))
+    annotations = read_mot(mot_path, selected)
+    cameras = profile["cameras"]
+    samples = {}
+    root = Path(profile_root).resolve()
+    evidence = (root / profile.get("evidence_dir", ".")).resolve()
+    if not evidence.is_relative_to(root):
+        raise ValueError("calibration evidence must remain under profile directory")
+    for camera in range(2):
+        path = (evidence / cameras[str(camera)]["unmatched"]["samples_path"]).resolve()
+        if not path.is_relative_to(evidence):
+            raise ValueError("calibration samples must remain under evidence directory")
+        rows = [json.loads(line) for line in path.read_text().splitlines()]
+        samples[camera] = {}
+        for row in rows:
+            samples[camera].setdefault(row.get("pair_id"), []).append(row)
+        if not rows and cameras[str(camera)]["unmatched"]["mean_per_frame"]:
+            raise ValueError("calibration has unmatched rate but no samples")
+    state = {}  # (camera, GT id) -> (last sampled index, miss, residuals)
+    params = {"dataset": f"SoccerTrack v2/{match}", "seed": seed,
+              "jitter_px": profile["declared_jitter_px"],
+              "calibration": f"{match}-rf-noise-profile.json"}
+    with Path(output).open("w") as stream:
+        write_line(stream, header("noisy", params))
+        for index, frame in enumerate(selected):
+            detections = []
+            active = set()
+            for camera in range(2):
+                calibration = cameras[str(camera)]
+                views = [(person["id"], camera_detections(person["box"], camera))
+                         for person in annotations[frame]]
+                views = [(identity, det) for identity, det in views if det is not None]
+                for identity, det in views:
+                    box = det["box"]
+                    cx, cy = box["x"] + box["w"] / 2, box["y"] + box["h"] / 2
+                    crowded = any(other_id != identity and math.dist((cx, cy),
+                        (other["box"]["x"] + other["box"]["w"] / 2,
+                         other["box"]["y"] + other["box"]["h"] / 2)) <
+                        1.5 * max(box["h"], other["box"]["h"])
+                        for other_id, other in views)
+                    size_key = "<60" if box["h"] < 60 else "60-120" if box["h"] < 120 else ">=120"
+                    group = calibration["strata"].get(size_key, {}).get(
+                        "crowded" if crowded else "isolated")
+                    key = camera, identity
+                    active.add(key)
+                    old = state.get(key)
+                    contiguous = old is not None and old[0] == index - 1
+                    transitions = (group or {}).get("miss_markov", {})
+                    fallback = calibration["miss_markov"]
+                    if not contiguous:
+                        rate = 1 - (group["hit"] / group["gt"] if group and group["gt"]
+                                    else calibration["matched"] / calibration["gt"])
+                    else:
+                        name = "p_miss_given_miss" if old[1] else "p_miss_given_hit"
+                        rate = transitions.get(name)
+                        if rate is None:
+                            rate = fallback[name]
+                    miss = rng.random() < rate
+                    errors = {}
+                    for name, stats in calibration["residuals"].items():
+                        mean, sigma = stats["mean"] or 0, stats["std"] or 0
+                        rho = stats["lag1_ar"] if contiguous and not old[1] else 0
+                        rho = max(-.99, min(.99, rho or 0))
+                        previous = old[2].get(name, mean) if contiguous else mean
+                        errors[name] = mean + rho * (previous - mean) + rng.gauss(0, sigma * math.sqrt(1 - rho * rho))
+                    state[key] = index, miss, errors
+                    if miss:
+                        continue
+                    width = box["w"] * math.exp(max(-1, min(1, errors["log_width"])))
+                    height = box["h"] * math.exp(max(-1, min(1, errors["log_height"])))
+                    shifted = clip_box(cx + errors["center_x_px"] - width / 2,
+                                       cy + errors["center_y_px"] - height / 2,
+                                       width, height)
+                    if shifted:
+                        conf = calibration["matched_confidence"]
+                        det["box"] = shifted
+                        det["confidence"] = min(1, max(0, rng.gauss(conf["mean"] or .8,
+                                                                        conf["std"] or 0)))
+                        detections.append(det)
+                # Resample source-frame groups to retain persistence and spatial clustering.
+                frame_samples = samples[camera]
+                if frame_samples:
+                    source_frames = profile.get("sampling", {}).get("pair_ids", sorted(frame_samples))
+                    source = source_frames[index % len(source_frames)]
+                    for sampled in frame_samples.get(source, []):
+                        detections.append({"camera": camera, "class": "person", "role": "unknown",
+                                           "box": sampled["box"].copy(),
+                                           "confidence": sampled["confidence"]})
+            state = {key: value for key, value in state.items() if key in active}
+            write_line(stream, record(frame, "noisy", detections))
+
+
 def rational_frames(start, seconds, rate):
     if start < 0 or seconds < 1 or rate < 1 or rate > 25:
         raise ValueError("start must be nonnegative; seconds and rate must be positive, rate <= 25")
@@ -248,7 +345,7 @@ def generate_rf(video_path, frames, output, weights, threshold=0.35, tiles=1):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--match", required=True, choices=("117093", "118575"))
-    parser.add_argument("--mode", required=True, choices=("oracle", "noisy", "rf"))
+    parser.add_argument("--mode", required=True, choices=("oracle", "noisy", "noisy-calibrated", "rf"))
     parser.add_argument("--start", type=int, default=0, help="0-index source frame")
     parser.add_argument("--count", type=int, default=2, help="sample frames (CPU RF-DETR is slow)")
     parser.add_argument("--stride", type=int, default=25, help="source frames between samples")
@@ -262,6 +359,7 @@ def main():
     parser.add_argument("--false-positives", type=int, default=1)
     parser.add_argument("--weights", type=Path, default=Path("/root/setup/vision/rfdetr-models/rf-detr-small.pth"))
     parser.add_argument("--output-dir", type=Path, default=DATA_ROOT / "replays")
+    parser.add_argument("--profile-dir", type=Path, default=DATA_ROOT / "replays-v2")
     args = parser.parse_args()
     if args.start < 0 or args.count < 1 or args.stride < 1:
         parser.error("start must be nonnegative; count and stride must be positive")
@@ -284,6 +382,8 @@ def main():
     if args.mode == "noisy" and (not 0 <= args.miss_rate <= 1 or not math.isfinite(args.jitter_px)
                                   or args.jitter_px < 0 or args.false_positives < 0):
         parser.error("invalid noise parameters")
+    if args.mode == "noisy-calibrated" and not args.profile_dir.resolve().is_relative_to(DATA_ROOT):
+        parser.error(f"profile must remain under {DATA_ROOT}")
     output_dir.mkdir(parents=True, exist_ok=True)
     media = DATA_ROOT / "media"
     variant = f"noisy-miss{args.miss_rate:g}" if args.mode == "noisy" else args.mode
@@ -297,6 +397,11 @@ def main():
         generate_gt(mot, args.match, frames, output_dir / f"{args.match}-gt-{window}.jsonl")
         if args.mode == "oracle":
             generate_oracle(mot, args.match, frames, output)
+        elif args.mode == "noisy-calibrated":
+            profile_path = args.profile_dir / f"{args.match}-rf-noise-profile.json"
+            generate_calibrated(mot, args.match, frames, output, seed=args.seed,
+                                profile=json.loads(profile_path.read_text()),
+                                profile_root=args.profile_dir)
         else:
             generate_noisy(mot, args.match, frames, output, seed=args.seed,
                            miss_rate=args.miss_rate, jitter_px=args.jitter_px,
