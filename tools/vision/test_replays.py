@@ -104,6 +104,7 @@ class ReplayTests(unittest.TestCase):
                                       "confidence": 0.4}) + "\n")
         profile = {"schema_version": 1, "clip": "117093", "declared_jitter_px": 9.3,
                    "cameras": {str(camera): {
+                       "gt": 1200, "matched": 960,
                        "strata": {">=120": {"isolated": {"gt": 1200, "hit": 960,
                            "miss_markov": {"p_miss_given_hit": 0.05,
                                            "p_miss_given_miss": 0.8}}}},
@@ -151,9 +152,61 @@ class ReplayTests(unittest.TestCase):
                 self.assertTrue(0 <= det["box"]["x"] <= 3840 - det["box"]["w"])
         self.assertTrue(120 < misses < 360, misses)
         self.assertGreater(miss_after_miss / (miss_after_miss + hit_after_miss), .55)
-        self.assertTrue(180 < fp_count < 520, fp_count)
+        self.assertEqual(fp_count, 1200)  # one empirical unmatched box in every source frame
         xs, ys = zip(*residual_pairs)
         self.assertGreater(statistics.correlation(xs, ys), .5)
+
+    def test_calibrated_newly_visible_players_start_at_empirical_miss_rate(self):
+        gt = self.root / "newcomers.txt"
+        gt.write_text("".join(f"{frame},{frame + 1},100,50,40,80,-1,-1,-1,-1\n"
+                              for frame in range(1000)))
+        for camera in (0, 1):
+            (self.root / f"empty{camera}.jsonl").write_text("")
+        profile = {"schema_version": 1, "clip": "117093", "declared_jitter_px": 1,
+            "cameras": {str(camera): {
+                "gt": 1000, "matched": 500, "strata": {">=120": {"isolated": {
+                    "gt": 1000, "hit": 500,
+                    "miss_markov": {"p_miss_given_hit": 0,
+                                    "p_miss_given_miss": 1}}}},
+                "miss_markov": {"p_miss_given_hit": 0, "p_miss_given_miss": 1},
+                "residuals": {axis: {"mean": 0, "std": 0, "lag1_ar": 0} for axis in
+                              ("center_x_px", "center_y_px", "log_width", "log_height")},
+                "matched_confidence": {"mean": .8, "std": 0},
+                "unmatched": {"mean_per_frame": 0,
+                              "samples_path": f"empty{camera}.jsonl"}}
+                for camera in (0, 1)}}
+        path = self.root / "newcomers.jsonl"
+        replays.generate_calibrated(gt, "117093", range(1000), path,
+                                    seed=12, profile=profile, profile_root=self.root)
+        cam0_hits = sum(any(d["camera"] == 0 for d in row["detections"])
+                        for row in self.read_jsonl(path)[1:])
+        self.assertTrue(440 < cam0_hits < 560, cam0_hits)
+
+    def test_calibrated_unmatched_samples_follow_their_source_frames(self):
+        self.gt.write_text("".join(f"{frame},42,100,50,40,80,-1,-1,-1,-1\n"
+                                   for frame in range(3)))
+        sample = self.root / "cam0.jsonl"
+        sample.write_text("".join(json.dumps({"pair_id": frame,
+            "box": {"x": x, "y": 200, "w": 50, "h": 100}, "confidence": .4}) + "\n"
+            for frame, x in [(0, 1000), (1, 1002), (2, 1004)]))
+        (self.root / "cam1.jsonl").write_text("")
+        profile = {"schema_version": 1, "clip": "117093", "declared_jitter_px": 1,
+            "cameras": {str(camera): {
+                "gt": 3, "matched": 3, "strata": {}, "miss_markov": {"p_miss_given_hit": 0,
+                                               "p_miss_given_miss": 0},
+                "residuals": {axis: {"mean": 0, "std": 0, "lag1_ar": 0} for axis in
+                              ("center_x_px", "center_y_px", "log_width", "log_height")},
+                "matched_confidence": {"mean": .8, "std": 0},
+                "unmatched": {"mean_per_frame": 1 if camera == 0 else 0,
+                              "samples_path": f"cam{camera}.jsonl"}}
+                for camera in (0, 1)}}
+        output = self.root / "linked.jsonl"
+        replays.generate_calibrated(self.gt, "117093", range(3), output,
+                                    seed=4, profile=profile, profile_root=self.root)
+        rows = self.read_jsonl(output)[1:]
+        self.assertEqual([[d["box"]["x"] for d in row["detections"]
+                           if d["camera"] == 0 and d["box"]["x"] > 900]
+                          for row in rows], [[1000], [1002], [1004]])
 
     def test_calibrated_mode_rejects_missing_or_wrong_clip_profile(self):
         with self.assertRaises(ValueError):
@@ -167,6 +220,7 @@ class ReplayTests(unittest.TestCase):
         (media / "117093.txt").write_bytes(self.gt.read_bytes())
         profile = {"schema_version": 1, "clip": "117093", "declared_jitter_px": 9.3,
                    "cameras": {str(camera): {"strata": {},
+                       "gt": 1, "matched": 1,
                        "miss_markov": {"p_miss_given_hit": 0, "p_miss_given_miss": 0},
                        "residuals": {axis: {"mean": 0, "std": 0, "lag1_ar": 0}
                            for axis in ("center_x_px", "center_y_px", "log_width", "log_height")},

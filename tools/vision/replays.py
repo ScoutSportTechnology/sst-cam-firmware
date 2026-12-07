@@ -155,8 +155,11 @@ def generate_calibrated(mot_path, match, frames, output, *, seed, profile, profi
     samples = {}
     for camera in range(2):
         path = Path(profile_root) / profile.get("evidence_dir", ".") / cameras[str(camera)]["unmatched"]["samples_path"]
-        samples[camera] = [json.loads(line) for line in path.read_text().splitlines()]
-        if not samples[camera] and cameras[str(camera)]["unmatched"]["mean_per_frame"]:
+        rows = [json.loads(line) for line in path.read_text().splitlines()]
+        samples[camera] = {}
+        for row in rows:
+            samples[camera].setdefault(row.get("pair_id"), []).append(row)
+        if not rows and cameras[str(camera)]["unmatched"]["mean_per_frame"]:
             raise ValueError("calibration has unmatched rate but no samples")
     state = {}  # (camera, GT id) -> (last sampled index, miss, residuals)
     params = {"dataset": f"SoccerTrack v2/{match}", "seed": seed,
@@ -189,11 +192,14 @@ def generate_calibrated(mot_path, match, frames, output, *, seed, profile, profi
                     contiguous = old is not None and old[0] == index - 1
                     transitions = (group or {}).get("miss_markov", {})
                     fallback = calibration["miss_markov"]
-                    rate = transitions.get("p_miss_given_miss" if contiguous and old[1]
-                                           else "p_miss_given_hit")
-                    if rate is None:
-                        rate = fallback["p_miss_given_miss" if contiguous and old[1]
-                                        else "p_miss_given_hit"]
+                    if not contiguous:
+                        rate = 1 - (group["hit"] / group["gt"] if group and group["gt"]
+                                    else calibration["matched"] / calibration["gt"])
+                    else:
+                        name = "p_miss_given_miss" if old[1] else "p_miss_given_hit"
+                        rate = transitions.get(name)
+                        if rate is None:
+                            rate = fallback[name]
                     miss = rng.random() < rate
                     errors = {}
                     for name, stats in calibration["residuals"].items():
@@ -216,20 +222,15 @@ def generate_calibrated(mot_path, match, frames, output, *, seed, profile, profi
                         det["confidence"] = min(1, max(0, rng.gauss(conf["mean"] or .8,
                                                                         conf["std"] or 0)))
                         detections.append(det)
-                unmatched = calibration["unmatched"]
-                count = 0
-                product = 1.0
-                mean = unmatched["mean_per_frame"] or 0
-                while mean > 0:
-                    product *= rng.random()
-                    if product <= math.exp(-mean):
-                        break
-                    count += 1
-                for _ in range(count):
-                    sampled = rng.choice(samples[camera])
-                    detections.append({"camera": camera, "class": "person", "role": "unknown",
-                                       "box": sampled["box"].copy(),
-                                       "confidence": sampled["confidence"]})
+                # Resample source-frame groups to retain persistence and spatial clustering.
+                frame_samples = samples[camera]
+                if frame_samples:
+                    source_frames = sorted(frame_samples)
+                    source = source_frames[index % len(source_frames)]
+                    for sampled in frame_samples[source]:
+                        detections.append({"camera": camera, "class": "person", "role": "unknown",
+                                           "box": sampled["box"].copy(),
+                                           "confidence": sampled["confidence"]})
             state = {key: value for key, value in state.items() if key in active}
             write_line(stream, record(frame, "noisy", detections))
 
