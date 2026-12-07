@@ -16,8 +16,8 @@ def summarize_matches(rows):
     history = defaultdict(list)
     gt_instances = 0
     predicted_instances = 0
-    for row in rows:
-        pair = row["pair_id"]
+    for sample_index, row in enumerate(rows):
+        pair = sample_index
         for identity, track in row["matches"].items():
             gt_instances += 1
             if track is not None:
@@ -28,7 +28,6 @@ def summarize_matches(rows):
     durations = Counter()
     unresolved = 0
     persistent = 0
-    reverted_lengths = []
     weights = Counter()
     for identity, observations in history.items():
         counts = Counter(track for _, track in observations)
@@ -45,7 +44,6 @@ def summarize_matches(rows):
                 elapsed = following[0] - start
                 durations["1" if elapsed == 1 else "2" if elapsed == 2 else
                           "3-7" if elapsed < 8 else ">=8"] += 1
-                reverted_lengths.append(elapsed)
                 persistent += elapsed >= 8
             else:
                 unresolved += 1
@@ -56,7 +54,6 @@ def summarize_matches(rows):
     true_positives = _max_identity_assignment(identities, track_ids, weights)
     return {"switches": switches,
             "reverted_duration_frames": {key: durations[key] for key in ("1", "2", "3-7", ">=8")},
-            "reverted_lengths": reverted_lengths,
             "unresolved": unresolved, "persistent_switches_8_frames": persistent,
             "idtp": true_positives,
             "idf1": 2 * true_positives / (gt_instances + predicted_instances)

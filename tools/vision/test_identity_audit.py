@@ -35,17 +35,22 @@ class IdentityAuditTests(unittest.TestCase):
         self.assertEqual(result["switches"], 4)
         self.assertEqual(result["reverted_duration_frames"],
                          {"1": 1, "2": 0, "3-7": 1, ">=8": 0})
-        self.assertEqual(result["reverted_lengths"], [1, 3])
         self.assertEqual(result["unresolved"], 2)
         self.assertEqual(result["persistent_switches_8_frames"], 2)
         self.assertEqual(result["idf1"], 2 * 5 / (9 + 9))
+
+    def test_source_pair_stride_does_not_change_sample_duration(self):
+        rows = [{"pair_id": i * 5, "matches": {1: track}} for i, track in enumerate(
+            (10, 11, 11, 10))]
+        result = summarize_matches(rows)
+        self.assertEqual(result["reverted_duration_frames"]["2"], 1)
 
     def test_gaps_keep_previous_identity_and_count_elapsed_sample_frames(self):
         rows = [{"pair_id": i, "matches": {1: track}} for i, track in enumerate(
             (10, None, 11, None, 11, 11, 10))]
         result = summarize_matches(rows)
         self.assertEqual(result["switches"], 2)
-        self.assertEqual(result["reverted_lengths"], [4])
+        self.assertEqual(result["reverted_duration_frames"]["3-7"], 1)
         self.assertEqual(result["idf1"], 2 * 3 / (6 + 6))
 
     def test_long_and_unresolved_wrong_assignments_remain_visible(self):
@@ -53,7 +58,7 @@ class IdentityAuditTests(unittest.TestCase):
             (10,) * 2 + (11,) * 8 + (10,) + (12,) * 8)]
         result = summarize_matches(rows)
         self.assertEqual(result["switches"], 3)
-        self.assertEqual(result["reverted_lengths"], [8])
+        self.assertEqual(result["reverted_duration_frames"][">=8"], 1)
         self.assertEqual(result["unresolved"], 2)
         self.assertEqual(result["persistent_switches_8_frames"], 3)
 
