@@ -80,8 +80,13 @@ class AuditTests(unittest.TestCase):
             root = Path(tmp)
             replay, truth = root / "replay.jsonl", root / "truth.jsonl"
             replay.write_text("\n".join(map(json.dumps, [
-                {"schema_version": 1, "cameras": [{"id": i, "width": 3840, "height": 2160}
-                    for i in range(2)], "source": "oracle", "params": {}},
+                {"schema_version": 2, "cameras": [{"id": i, "width": 3840, "height": 2160}
+                    for i in range(2)], "source": "oracle", "params": {},
+                 "geometry": {"width": 7500, "height": 2160, "max_reprojection_error_px": 0,
+                     "cameras": [{"id": 0, "width": 3840, "height": 2160,
+                                  "offset_x": 0, "offset_y": 0},
+                                 {"id": 1, "width": 3840, "height": 2160,
+                                  "offset_x": 3660, "offset_y": 0}]}},
                 *[{"pair_id": i, "sensor_timestamp_ns": i * 40_000_000, "source_id": "oracle",
                    "inference_latency_ns": 0, "detections": [
                        {"camera": 0, "class": "person", "role": "unknown", "confidence": 1,
