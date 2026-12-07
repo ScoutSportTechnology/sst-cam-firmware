@@ -174,9 +174,10 @@ class ReplayTests(unittest.TestCase):
                        "unmatched": {"samples_path": f"cam{camera}.jsonl",
                                      "mean_per_frame": 0}} for camera in (0, 1)}}
         evidence = self.root / "profiles"
-        evidence.mkdir()
+        (evidence / "rf-noise-evidence").mkdir(parents=True)
+        profile["evidence_dir"] = "rf-noise-evidence"
         for camera in (0, 1):
-            (evidence / f"cam{camera}.jsonl").write_text("")
+            (evidence / "rf-noise-evidence" / f"cam{camera}.jsonl").write_text("")
         (evidence / "117093-rf-noise-profile.json").write_text(json.dumps(profile))
         with patch.object(replays, "DATA_ROOT", self.root), patch.object(sys, "argv", [
                 "replays.py", "--match", "117093", "--mode", "noisy-calibrated",

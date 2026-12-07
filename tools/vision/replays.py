@@ -154,7 +154,7 @@ def generate_calibrated(mot_path, match, frames, output, *, seed, profile, profi
     cameras = profile["cameras"]
     samples = {}
     for camera in range(2):
-        path = Path(profile_root) / cameras[str(camera)]["unmatched"]["samples_path"]
+        path = Path(profile_root) / profile.get("evidence_dir", ".") / cameras[str(camera)]["unmatched"]["samples_path"]
         samples[camera] = [json.loads(line) for line in path.read_text().splitlines()]
         if not samples[camera] and cameras[str(camera)]["unmatched"]["mean_per_frame"]:
             raise ValueError("calibration has unmatched rate but no samples")
