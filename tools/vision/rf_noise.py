@@ -64,17 +64,29 @@ def match_frame(gt, detections):
 
 def measure(gt_rows, rf_rows, gt_header, rf_header, clip, evidence_root):
     """Return serializable per-camera calibration; write unmatched samples outside repo."""
+    if not clip or any(char not in 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-' for char in clip):
+        raise ValueError('clip must be a filename-safe token')
     if len(gt_rows) != len(rf_rows):
         raise ValueError('GT/RF frame counts differ')
     if gt_header['frame_width'] != 4096 or gt_header['frame_height'] != 1080:
         raise ValueError('unexpected GT panorama geometry')
-    if [c['id'] for c in rf_header['cameras']] != [0, 1]:
-        raise ValueError('expected two ordered cameras')
+    expected_cameras = [{'id': camera, 'width': 3840, 'height': 2160}
+                        for camera in (0, 1)]
+    geometry = rf_header.get('geometry', {})
+    if (not isinstance(geometry, dict) or
+            any(any(actual.get(key) != value for key, value in expected.items())
+                for actual, expected in zip(rf_header['cameras'], expected_cameras, strict=True)) or
+            geometry.get('width') != 7500 or geometry.get('height') != 2160 or
+            any(any(actual.get(key) != value for key, value in expected.items())
+                for actual, expected in zip(geometry.get('cameras', []),
+                    [{**camera, 'offset_x': offset, 'offset_y': 0}
+                     for camera, offset in zip(expected_cameras, (0, 3660))], strict=True))):
+        raise ValueError('RF geometry differs from GT camera projection')
     evidence_root = Path(evidence_root)
     evidence_root.mkdir(parents=True, exist_ok=True)
     result = {'schema_version': 1, 'clip': clip,
               'declared_jitter_px': rf_header.get('params', {}).get('jitter_px'),
-              'sampling': {'frames': len(gt_rows),
+              'sampling': {'frames': len(gt_rows), 'pair_ids': [row['pair_id'] for row in gt_rows],
               'source_fps': gt_header['fps'], 'sampled_fps': 15},
               'matching': {'iou_gt': .5, 'assignment': 'maximum-cardinality then maximum-IoU per frame/camera',
                            'size': 'clipped GT box height in camera pixels: <60, 60-120, >=120',
@@ -99,8 +111,9 @@ def measure(gt_rows, rf_rows, gt_header, rf_header, clip, evidence_root):
         sample_path = f'{clip}-cam{camera}-unmatched-persons.jsonl'
         with (evidence_root / sample_path).open('w') as stream:
             for index, (ground, rf) in enumerate(zip(gt_rows, rf_rows)):
-                if ground['pair_id'] != rf['pair_id']:
-                    raise ValueError(f'GT/RF pair_id differs at sample {index}')
+                if (ground['pair_id'] != rf['pair_id'] or
+                        ground.get('sensor_timestamp_ns') != rf.get('sensor_timestamp_ns')):
+                    raise ValueError(f'GT/RF pair ID or timestamp differs at sample {index}')
                 gt = [{'id': g['id'], 'box': local['box']}
                       for g in ground['persons']
                       if (local := camera_detections(g['box'], camera)) is not None]

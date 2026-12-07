@@ -156,6 +156,31 @@ class ReplayTests(unittest.TestCase):
         xs, ys = zip(*residual_pairs)
         self.assertGreater(statistics.correlation(xs, ys), .5)
 
+    def test_calibrated_preserves_empty_unmatched_source_frames(self):
+        self.gt.write_text("".join(f"{frame},42,100,50,40,80,-1,-1,-1,-1\n"
+                                   for frame in range(4)))
+        (self.root / "cam0.jsonl").write_text("".join(json.dumps({
+            "pair_id": frame, "box": {"x": 1000 + frame, "y": 200,
+            "w": 50, "h": 100}, "confidence": .4}) + "\n" for frame in (0, 2)))
+        (self.root / "cam1.jsonl").write_text("")
+        profile = {"schema_version": 1, "clip": "117093", "declared_jitter_px": 1,
+                   "sampling": {"frames": 3, "pair_ids": [0, 1, 2]}, "cameras": {str(camera): {
+                       "gt": 4, "matched": 4, "strata": {},
+                       "miss_markov": {"p_miss_given_hit": 0, "p_miss_given_miss": 0},
+                       "residuals": {axis: {"mean": 0, "std": 0, "lag1_ar": 0}
+                           for axis in ("center_x_px", "center_y_px", "log_width", "log_height")},
+                       "matched_confidence": {"mean": .8, "std": 0},
+                       "unmatched": {"mean_per_frame": 1 if camera == 0 else 0,
+                                     "samples_path": f"cam{camera}.jsonl"}}
+                       for camera in (0, 1)}}
+        output = self.root / "empty-frame.jsonl"
+        replays.generate_calibrated(self.gt, "117093", range(4), output,
+                                    seed=4, profile=profile, profile_root=self.root)
+        self.assertEqual([[d["box"]["x"] for d in row["detections"] if
+                           d["camera"] == 0 and d["box"]["x"] > 900]
+                          for row in self.read_jsonl(output)[1:]],
+                         [[1000], [], [1002], [1000]])
+
     def test_calibrated_newly_visible_players_start_at_empirical_miss_rate(self):
         gt = self.root / "newcomers.txt"
         gt.write_text("".join(f"{frame},{frame + 1},100,50,40,80,-1,-1,-1,-1\n"
@@ -207,6 +232,24 @@ class ReplayTests(unittest.TestCase):
         self.assertEqual([[d["box"]["x"] for d in row["detections"]
                            if d["camera"] == 0 and d["box"]["x"] > 900]
                           for row in rows], [[1000], [1002], [1004]])
+
+    def test_calibrated_rejects_sample_path_outside_profile_directory(self):
+        for camera in (0, 1):
+            (self.root / f"empty{camera}.jsonl").write_text("")
+        profile = {"schema_version": 1, "clip": "117093", "declared_jitter_px": 1,
+                   "evidence_dir": "../outside", "cameras": {str(camera): {
+                       "unmatched": {"samples_path": f"empty{camera}.jsonl",
+                                     "mean_per_frame": 0}} for camera in (0, 1)}}
+        with self.assertRaises(ValueError):
+            replays.generate_calibrated(self.gt, "117093", [0],
+                self.root / "unsafe.jsonl", seed=1, profile=profile,
+                profile_root=self.root)
+        profile["evidence_dir"] = "."
+        profile["cameras"]["0"]["unmatched"]["samples_path"] = "../empty0.jsonl"
+        with self.assertRaises(ValueError):
+            replays.generate_calibrated(self.gt, "117093", [0],
+                self.root / "unsafe.jsonl", seed=1, profile=profile,
+                profile_root=self.root)
 
     def test_calibrated_mode_rejects_missing_or_wrong_clip_profile(self):
         with self.assertRaises(ValueError):

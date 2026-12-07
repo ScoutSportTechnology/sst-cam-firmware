@@ -153,8 +153,14 @@ def generate_calibrated(mot_path, match, frames, output, *, seed, profile, profi
     annotations = read_mot(mot_path, selected)
     cameras = profile["cameras"]
     samples = {}
+    root = Path(profile_root).resolve()
+    evidence = (root / profile.get("evidence_dir", ".")).resolve()
+    if not evidence.is_relative_to(root):
+        raise ValueError("calibration evidence must remain under profile directory")
     for camera in range(2):
-        path = Path(profile_root) / profile.get("evidence_dir", ".") / cameras[str(camera)]["unmatched"]["samples_path"]
+        path = (evidence / cameras[str(camera)]["unmatched"]["samples_path"]).resolve()
+        if not path.is_relative_to(evidence):
+            raise ValueError("calibration samples must remain under evidence directory")
         rows = [json.loads(line) for line in path.read_text().splitlines()]
         samples[camera] = {}
         for row in rows:
@@ -225,9 +231,9 @@ def generate_calibrated(mot_path, match, frames, output, *, seed, profile, profi
                 # Resample source-frame groups to retain persistence and spatial clustering.
                 frame_samples = samples[camera]
                 if frame_samples:
-                    source_frames = sorted(frame_samples)
+                    source_frames = profile.get("sampling", {}).get("pair_ids", sorted(frame_samples))
                     source = source_frames[index % len(source_frames)]
-                    for sampled in frame_samples[source]:
+                    for sampled in frame_samples.get(source, []):
                         detections.append({"camera": camera, "class": "person", "role": "unknown",
                                            "box": sampled["box"].copy(),
                                            "confidence": sampled["confidence"]})

@@ -18,6 +18,15 @@ def detection(camera, x, y=200, w=183.10546875, h=80, confidence=.8):
             'confidence': confidence}
 
 
+def rf_header():
+    return {'cameras': [{'id': c, 'width': 3840, 'height': 2160}
+                        for c in (0, 1)],
+            'geometry': {'width': 7500, 'height': 2160,
+                         'cameras': [{'id': c, 'width': 3840, 'height': 2160,
+                                      'offset_x': offset, 'offset_y': 0}
+                                     for c, offset in ((0, 0), (1, 3660))]}}
+
+
 class RfNoiseTest(unittest.TestCase):
     def test_one_to_one_and_conditional_miss_transitions(self):
         # 100 panorama px -> 183.105 camera px; A is present, absent twice, present.
@@ -27,12 +36,7 @@ class RfNoiseTest(unittest.TestCase):
             [detection(0, 1000)], [], [detection(0, 0, confidence=.6)]])]
         with tempfile.TemporaryDirectory() as directory:
             profile = measure(gt, rf, {'frame_width':4096,'frame_height':1080,'fps':25},
-                              {'cameras':[{'id':0,'width':3840,'height':2160},
-                                          {'id':1,'width':3840,'height':2160}],
-                               'params':{'jitter_px':9.3},
-                               'geometry':{'width':7500,'cameras':[
-                                   {'id':0,'offset_x':0,'offset_y':0},
-                                   {'id':1,'offset_x':3660,'offset_y':0}]}},
+                              {**rf_header(), 'params': {'jitter_px': 9.3}},
                               'fixture', Path(directory))
             cam=profile['cameras']['0']
             stratum=cam['strata']['60-120']['isolated']
@@ -53,6 +57,31 @@ class RfNoiseTest(unittest.TestCase):
             self.assertEqual(len(sample.read_text().splitlines()),3)
             self.assertTrue(all('id' not in item for item in map(json.loads,sample.read_text().splitlines())))
 
+    def test_clip_cannot_escape_evidence_directory(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / 'evidence'
+            gt = [{'pair_id': 0, 'persons': []}]
+            rf = [{'pair_id': 0, 'detections': []}]
+            with self.assertRaises(ValueError):
+                measure(gt, rf, {'frame_width': 4096, 'frame_height': 1080, 'fps': 25},
+                        rf_header(), '../../outside', root)
+            self.assertFalse((Path(directory) / 'outside-cam0-unmatched-persons.jsonl').exists())
+
+    def test_rejects_misaligned_timestamps_and_camera_geometry(self):
+        with tempfile.TemporaryDirectory() as directory:
+            gt = [{'pair_id': 0, 'sensor_timestamp_ns': 0, 'persons': []}]
+            header = {'frame_width': 4096, 'frame_height': 1080, 'fps': 25}
+            valid_header = rf_header()
+            with self.assertRaises(ValueError):
+                measure(gt, [{'pair_id': 0, 'sensor_timestamp_ns': 40_000_000,
+                              'detections': []}], header, valid_header, 'fixture',
+                        Path(directory))
+            bad = json.loads(json.dumps(valid_header))
+            bad['geometry']['cameras'][1]['offset_x'] = 3600
+            with self.assertRaises(ValueError):
+                measure(gt, [{'pair_id': 0, 'sensor_timestamp_ns': 0,
+                              'detections': []}], header, bad, 'fixture', Path(directory))
+
     def test_camera_pooled_transition_includes_size_change(self):
         gt=[{'pair_id':0,'persons':[person(1,0,h=40)]},
             {'pair_id':1,'persons':[person(1,0,h=80)]}]
@@ -60,7 +89,7 @@ class RfNoiseTest(unittest.TestCase):
             {'pair_id':1,'detections':[]}]
         with tempfile.TemporaryDirectory() as directory:
             profile=measure(gt,rf,{'frame_width':4096,'frame_height':1080,'fps':25},
-                            {'cameras':[{'id':0},{'id':1}]},'fixture',Path(directory))
+                            rf_header(),'fixture',Path(directory))
             cam=profile['cameras']['0']
             self.assertEqual(cam['miss_markov']['transitions']['hit_miss'],1)
             self.assertEqual(cam['strata']['60-120']['isolated']['miss_markov']['transitions']['hit_miss'],0)
@@ -71,7 +100,7 @@ class RfNoiseTest(unittest.TestCase):
             for i,x in enumerate((0, 1, None, 2, 4))]
         with tempfile.TemporaryDirectory() as directory:
             profile=measure(gt,rf,{'frame_width':4096,'frame_height':1080,'fps':25},
-                            {'cameras':[{'id':0},{'id':1}]},'fixture',Path(directory))
+                            rf_header(),'fixture',Path(directory))
             axis=profile['cameras']['0']['residuals']['center_x_px']
             self.assertEqual(axis['lag1_pairs'],2)
             self.assertEqual(axis['lag1_ar'],1.5)
@@ -85,10 +114,7 @@ class RfNoiseTest(unittest.TestCase):
                 {'schema_version':1,'frame_width':4096,'frame_height':1080,'fps':25},
                 {'pair_id':0,'persons':[person(1, 0)]}])))
             rf.write_text('\n'.join(map(json.dumps,[
-                {'schema_version':2,'cameras':[{'id':0,'width':3840,'height':2160},
-                                                {'id':1,'width':3840,'height':2160}],
-                 'geometry':{'width':7500,'cameras':[{'id':0,'offset_x':0,'offset_y':0},
-                                                   {'id':1,'offset_x':3660,'offset_y':0}]}},
+                {'schema_version':2, **rf_header()},
                 {'pair_id':0,'detections':[detection(0, 0)]}])))
             result=subprocess.run([sys.executable,str(Path(__file__).with_name('rf_noise.py')),
                                    '--gt',str(gt),'--rf',str(rf),'--clip','fixture',
