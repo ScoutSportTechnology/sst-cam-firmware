@@ -12,6 +12,7 @@
 #include <unordered_set>
 #include <vector>
 
+#include "adapters/vision/replay-split-geometry.hpp"
 #include "domain/vision/services/assignment.hpp"
 #include "domain/vision/services/evaluation.hpp"
 #include "domain/vision/services/tracker.hpp"
@@ -129,12 +130,30 @@ auto Run(const std::filesystem::path& replay, const std::filesystem::path& truth
         throw std::invalid_argument("missing headers");
     }
     const auto header = Read(record), gt_header = Read(annotation);
-    if (header.at("schema_version") != 1 || header.at("source") != "oracle" ||
+    if ((header.at("schema_version") != 1 && header.at("schema_version") != 2) ||
+        (header.at("source") != "oracle" && header.at("source") != "noisy") ||
         gt_header.at("schema_version") != 1 || gt_header.at("frame_width") != 4096 ||
         gt_header.at("frame_height") != 1080) {
         throw std::invalid_argument("unsupported replay or truth");
     }
-    AuditGeometry geometry(variant == "panorama");
+    AuditGeometry legacy_geometry(variant == "panorama");
+    std::optional<ReplaySplitGeometry> split_geometry;
+    if (header.at("schema_version") == 2) {
+        const auto& metadata = header.at("geometry");
+        const auto& cameras = metadata.at("cameras");
+        split_geometry.emplace(ReplaySplitMetadata{
+            metadata.at("width").get<int>(),
+            metadata.at("height").get<int>(),
+            metadata.at("max_reprojection_error_px").get<float>(),
+            {{{cameras.at(0).at("width").get<int>(), cameras.at(0).at("height").get<int>(),
+               cameras.at(0).at("offset_x").get<int>(), cameras.at(0).at("offset_y").get<int>()},
+              {cameras.at(1).at("width").get<int>(), cameras.at(1).at("height").get<int>(),
+               cameras.at(1).at("offset_x").get<int>(), cameras.at(1).at("offset_y").get<int>()}}},
+            header.at("params").value("jitter_px", 0.0F)});
+    }
+    const ICameraGeometry& geometry = split_geometry
+                                          ? static_cast<const ICameraGeometry&>(*split_geometry)
+                                          : static_cast<const ICameraGeometry&>(legacy_geometry);
     Tracker tracker(geometry);
     PlayerMetrics full, visible;
     json events = json::array(), trace = json::array();
@@ -161,12 +180,12 @@ auto Run(const std::filesystem::path& replay, const std::filesystem::path& truth
             .source_id = row.at("source_id").get<std::string>(),
             .inference_latency_ns = row.at("inference_latency_ns").get<std::uint64_t>(),
             .detections = {}};
-        if (input.source_id != "oracle") {
-            throw std::invalid_argument("non-oracle replay pair");
+        if (input.source_id != header.at("source").get<std::string>()) {
+            throw std::invalid_argument("replay pair source mismatch");
         }
         for (const auto& item : row.at("detections")) {
             if (item.at("class") != "person" || item.at("role") != "unknown") {
-                throw std::invalid_argument("expected oracle person detection");
+                throw std::invalid_argument("expected person detection");
             }
             const auto camera = item.at("camera").get<int>();
             if (camera < 0 || camera > 1) {
@@ -177,7 +196,8 @@ auto Run(const std::filesystem::path& replay, const std::filesystem::path& truth
                                 .role = DetectionRole::kUnknown,
                                 .box = Box(item.at("box")),
                                 .confidence = item.at("confidence").get<float>()};
-            if (!geometry.ToPanorama(detection)) {
+            if (!(header.at("schema_version") == 2 ? geometry.ToPanorama(detection)
+                                                   : legacy_geometry.ToPanorama(detection))) {
                 throw std::invalid_argument("invalid detection geometry");
             }
             input.detections.push_back(detection);
