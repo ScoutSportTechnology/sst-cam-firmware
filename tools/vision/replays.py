@@ -291,14 +291,29 @@ def rf_detections(predictions, camera):
     return tile_detections(predictions, camera, 0)
 
 
-def generate_rf(video_path, frames, output, weights, threshold=0.35, tiles=1):
+def filter_rf_threshold(source, output, threshold):
+    """Derive a higher-confidence replay from the same detector predictions."""
+    with Path(source).open() as input_stream:
+        metadata = json.loads(next(input_stream))
+        if metadata["source"] != "rf-detr-small-cpu" or threshold < metadata["params"]["threshold"]:
+            raise ValueError("threshold must be at least the source RF threshold")
+        metadata["params"]["threshold"] = threshold
+        with Path(output).open("w") as stream:
+            write_line(stream, metadata)
+            for line in input_stream:
+                row = json.loads(line)
+                row["detections"] = [d for d in row["detections"] if d["confidence"] >= threshold]
+                write_line(stream, row)
+
+
+def generate_rf(video_path, frames, output, weights, threshold=0.35, tiles=1, resolution=512):
     """Run the existing RF-DETR Small COCO checkpoint on CPU frame samples."""
     import cv2
     import torch
     from rfdetr import RFDETRSmall
 
     torch.set_num_threads(4)
-    model = RFDETRSmall(pretrain_weights=str(weights))
+    model = RFDETRSmall(pretrain_weights=str(weights), resolution=resolution)
     model.model.device = torch.device("cpu")  # RF-DETR moves its inner module on first predict.
     capture = cv2.VideoCapture(str(video_path))
     if not capture.isOpened():
@@ -309,7 +324,8 @@ def generate_rf(video_path, frames, output, weights, threshold=0.35, tiles=1):
     try:
         with Path(output).open("w") as stream:
             write_line(stream, header("rf-detr-small-cpu", {"model": "RF-DETR Small COCO",
-                            "threshold": threshold, "video": Path(video_path).name, "tiles": tiles}))
+                            "threshold": threshold, "video": Path(video_path).name, "tiles": tiles,
+                            "resolution": resolution}))
             for frame in sorted(set(frames)):
                 capture.set(cv2.CAP_PROP_POS_FRAMES, frame)
                 ok, panorama = capture.read()
@@ -353,6 +369,9 @@ def main():
     parser.add_argument("--seconds", type=int, default=60, help="duration for --rate")
     parser.add_argument("--tiles", type=int, choices=(1, 2, 3), default=1,
                         help="number of overlapping horizontal RF inputs per camera")
+    parser.add_argument("--threshold", type=float, default=0.35, help="RF confidence cutoff")
+    parser.add_argument("--resolution", type=int, choices=(512, 640, 768), default=512,
+                        help="RF square model input; existing checkpoint only")
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--miss-rate", type=float, default=0.15)
     parser.add_argument("--jitter-px", type=float, default=5.0)
@@ -363,6 +382,8 @@ def main():
     args = parser.parse_args()
     if args.start < 0 or args.count < 1 or args.stride < 1:
         parser.error("start must be nonnegative; count and stride must be positive")
+    if not math.isfinite(args.threshold) or not 0 <= args.threshold <= 1:
+        parser.error("threshold must be between 0 and 1")
     if args.rate is not None and ("--stride" in sys.argv or "--count" in sys.argv):
         parser.error("--rate cannot be combined with --stride/--count")
     if args.tiles > 1 and args.mode != "rf":
@@ -387,11 +408,14 @@ def main():
     output_dir.mkdir(parents=True, exist_ok=True)
     media = DATA_ROOT / "media"
     variant = f"noisy-miss{args.miss_rate:g}" if args.mode == "noisy" else args.mode
-    if args.mode == "rf" and args.tiles > 1:
-        variant = f"rf-tiled{args.tiles}"
+    if args.mode == "rf":
+        variant = f"rf-tiled{args.tiles}" if args.tiles > 1 else "rf"
+        if args.threshold != 0.35 or args.resolution != 512:
+            variant += f"-th{args.threshold:.2f}-res{args.resolution}"
     output = output_dir / f"{args.match}-{variant}-{window}-schema-v2.jsonl"
     if args.mode == "rf":
-        generate_rf(media / f"{args.match}.mp4", frames, output, args.weights, tiles=args.tiles)
+        generate_rf(media / f"{args.match}.mp4", frames, output, args.weights,
+                    threshold=args.threshold, tiles=args.tiles, resolution=args.resolution)
     else:
         mot = media / f"{args.match}.txt"
         generate_gt(mot, args.match, frames, output_dir / f"{args.match}-gt-{window}.jsonl")

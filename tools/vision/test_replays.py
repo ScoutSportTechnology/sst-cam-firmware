@@ -405,6 +405,39 @@ class ReplayTests(unittest.TestCase):
         self.assertEqual(generate.call_args.args[2].name, "117093-rf-tiled2-f0-n900-r15hz-schema-v2.jsonl")
         self.assertEqual(generate.call_args.kwargs["tiles"], 2)
 
+    def test_rf_threshold_variant_keeps_ball_and_filters_confidence_without_mutating_source(self):
+        source = self.root / "source.jsonl"
+        target = self.root / "filtered.jsonl"
+        source.write_text("\n".join(json.dumps(row) for row in [
+            replays.header("rf-detr-small-cpu", {"threshold": 0.20, "tiles": 2, "resolution": 512}),
+            replays.record(0, "rf-detr-small-cpu", [
+                {"camera": 0, "class": "person", "confidence": 0.24, "box": {"x": 1, "y": 2, "w": 3, "h": 4}},
+                {"camera": 1, "class": "ball", "confidence": 0.38, "box": {"x": 5, "y": 6, "w": 7, "h": 8}},
+            ])]) + "\n")
+        replays.filter_rf_threshold(source, target, 0.35)
+        header, row = self.read_jsonl(target)
+        self.assertEqual(header["params"], {"threshold": 0.35, "tiles": 2, "resolution": 512})
+        self.assertEqual([d["class"] for d in row["detections"]], ["ball"])
+        self.assertEqual(len(self.read_jsonl(source)[1]["detections"]), 2)
+
+    def test_rf_threshold_variant_rejects_lower_cutoff(self):
+        source = self.root / "source.jsonl"
+        source.write_text(json.dumps(replays.header("rf-detr-small-cpu", {"threshold": 0.25})) + "\n")
+        with self.assertRaises(ValueError):
+            replays.filter_rf_threshold(source, self.root / "lower.jsonl", 0.20)
+
+    def test_rf_cli_threshold_names_distinct_variants_and_passes_resolution(self):
+        media = self.root / "media"
+        media.mkdir()
+        with patch.object(replays, "DATA_ROOT", self.root), patch.object(replays, "generate_rf") as generate, patch.object(sys, "argv", [
+                "replays.py", "--match", "117093", "--mode", "rf", "--rate", "15",
+                "--seconds", "60", "--tiles", "3", "--threshold", "0.20", "--resolution", "640"]):
+            replays.main()
+        self.assertEqual(generate.call_args.args[2].name,
+                         "117093-rf-tiled3-th0.20-res640-f0-n900-r15hz-schema-v2.jsonl")
+        self.assertEqual(generate.call_args.kwargs["threshold"], 0.20)
+        self.assertEqual(generate.call_args.kwargs["resolution"], 640)
+
     def test_rf_adapter_filters_coco_classes_and_clips_boxes(self):
         class Predictions:
             class_id = [1, 37, 2, 1]
