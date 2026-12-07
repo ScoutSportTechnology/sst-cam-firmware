@@ -29,6 +29,52 @@ class AuditTests(unittest.TestCase):
             self.assertNotEqual(failed.returncode, 0)
             self.assertFalse(out.exists())
 
+    def test_noisy_v2_split_and_panorama_reconcile_with_evaluator(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            truth = root / "truth.jsonl"
+            truth.write_text("\n".join(map(json.dumps, [
+                {"schema_version": 1, "frame_width": 4096, "frame_height": 1080},
+                *[{"pair_id": i, "sensor_timestamp_ns": i * 40_000_000,
+                   "persons": [{"id": 7, "box": {"x": 2020, "y": 100,
+                                                 "w": 40, "h": 50}}]}
+                  for i in range(3)],
+            ])) + "\n")
+            for variant in ("split", "panorama"):
+                replay = root / f"{variant}.jsonl"
+                replay.write_text("\n".join(map(json.dumps, [
+                    {"schema_version": 2, "source": "noisy", "params": {"jitter_px": 5},
+                     "cameras": [{"id": 0, "width": 7500 if variant == "panorama" else 3840,
+                                  "height": 2160}, {"id": 1, "width": 3840, "height": 2160}],
+                     "geometry": {"width": 7500, "height": 2160,
+                                  "max_reprojection_error_px": 0,
+                                  "cameras": [{"id": 0, "width": 3840, "height": 2160,
+                                               "offset_x": 0, "offset_y": 0},
+                                              {"id": 1, "width": 3840, "height": 2160,
+                                               "offset_x": 3660, "offset_y": 0}]}},
+                    *[{"pair_id": i, "sensor_timestamp_ns": i * 40_000_000,
+                       "source_id": "noisy", "inference_latency_ns": 0,
+                       "detections": [{"camera": 1 if variant == "split" else 0,
+                                       "class": "person", "role": "unknown", "confidence": 0.9,
+                                       "box": {"x": 2020 * 7500 / 4096 -
+                                               (3660 if variant == "split" else 0),
+                                               "y": 200, "w": 40 * 7500 / 4096, "h": 100}}]}
+                      for i in range(3)],
+                ])) + "\n")
+                out = root / f"{variant}.audit.json"
+                command = ["qemu-aarch64-static", "-L", "/l4t/targetfs"]
+                subprocess.run(command + [os.environ["SST_VISION_AUDIT_BIN"], str(replay),
+                                          str(truth), variant, str(out)], check=True)
+                result = json.loads(out.read_text())
+                self.assertEqual(result["full"]["matched_instances"], 3)
+                self.assertEqual(result["full"]["id_switches"], 0)
+                if variant == "split":
+                    canonical = subprocess.run(command + [os.environ["SST_VISION_EVALUATE_BIN"],
+                        str(replay), str(truth)], check=True, capture_output=True, text=True)
+                    metrics = json.loads(canonical.stdout)
+                    self.assertEqual(result["full"]["matched_instances"], metrics["matched_instances"])
+                    self.assertEqual(result["full"]["id_switches"], metrics["id_switches"])
+
     def test_reconciles_switches_and_visibility(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
