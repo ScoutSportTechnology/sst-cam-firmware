@@ -1,6 +1,7 @@
 """Contract tests for offline SoccerTrack replay generation."""
 
 import json
+import statistics
 from pathlib import Path
 import tempfile
 import unittest
@@ -91,6 +92,100 @@ class ReplayTests(unittest.TestCase):
         for frame in self.read_jsonl(a)[1:]:
             self.assertNotIn("id", frame)
             self.assertTrue(all("id" not in det for det in frame["detections"]))
+
+    def test_calibrated_noise_has_bursts_correlated_errors_and_no_ids(self):
+        # A stationary 120-frame GT track gives repeatable independent evidence for
+        # miss persistence and adjacent residual correlation.
+        gt = self.root / "constant.txt"
+        gt.write_text("".join(f"{frame},42,100,50,40,80,-1,-1,-1,-1\n"
+                              for frame in range(1200)))
+        sample = self.root / "unmatched.jsonl"
+        sample.write_text(json.dumps({"box": {"x": 1200, "y": 200, "w": 50, "h": 100},
+                                      "confidence": 0.4}) + "\n")
+        profile = {"schema_version": 1, "clip": "117093", "declared_jitter_px": 9.3,
+                   "cameras": {str(camera): {
+                       "strata": {">=120": {"isolated": {"gt": 1200, "hit": 960,
+                           "miss_markov": {"p_miss_given_hit": 0.05,
+                                           "p_miss_given_miss": 0.8}}}},
+                       "miss_markov": {"p_miss_given_hit": 0.05,
+                                       "p_miss_given_miss": 0.8},
+                       "residuals": {axis: {"mean": 0, "std": 8 if axis.startswith("center") else .06,
+                                           "lag1_ar": .8} for axis in
+                                     ("center_x_px", "center_y_px", "log_width", "log_height")},
+                       "matched_confidence": {"mean": .8, "std": .05},
+                       "unmatched": {"mean_per_frame": .3,
+                                     "samples_path": sample.name}}
+                       for camera in (0, 1)}}
+        paths = [self.root / f"calibrated-{n}.jsonl" for n in range(3)]
+        for path, seed in zip(paths, (7, 7, 8)):
+            replays.generate_calibrated(gt, "117093", range(1200), path,
+                                        seed=seed, profile=profile, profile_root=self.root)
+        self.assertEqual(paths[0].read_bytes(), paths[1].read_bytes())
+        self.assertNotEqual(paths[0].read_bytes(), paths[2].read_bytes())
+        rows = self.read_jsonl(paths[0])
+        self.assertEqual(rows[0]["source"], "noisy")
+        self.assertEqual(rows[0]["params"]["jitter_px"], 9.3)
+        self.assertEqual(len(rows), 1201)
+        self.assertNotIn('"id":42', paths[0].read_text())
+        misses, residual_pairs, previous = 0, [], None
+        miss_after_miss = hit_after_miss = 0
+        fp_count = 0
+        for row in rows[1:]:
+            camera = [d for d in row["detections"] if d["camera"] == 0]
+            real = [d for d in camera if d["box"]["x"] < 1000]
+            fp_count += len(camera) - len(real)
+            miss = not real
+            misses += miss
+            if previous is not None:
+                if previous[0] and miss:
+                    miss_after_miss += 1
+                elif previous[0]:
+                    hit_after_miss += 1
+                if not miss and previous[1] is not None:
+                    residual_pairs.append((previous[1], real[0]["box"]["x"] - 100 * 7500 / 4096))
+            previous = (miss, None if miss else real[0]["box"]["x"] - 100 * 7500 / 4096)
+            for det in row["detections"]:
+                self.assertEqual(set(det), {"camera", "class", "role", "box", "confidence"})
+                self.assertGreater(det["box"]["w"], 0)
+                self.assertGreater(det["box"]["h"], 0)
+                self.assertTrue(0 <= det["box"]["x"] <= 3840 - det["box"]["w"])
+        self.assertTrue(120 < misses < 360, misses)
+        self.assertGreater(miss_after_miss / (miss_after_miss + hit_after_miss), .55)
+        self.assertTrue(180 < fp_count < 520, fp_count)
+        xs, ys = zip(*residual_pairs)
+        self.assertGreater(statistics.correlation(xs, ys), .5)
+
+    def test_calibrated_mode_rejects_missing_or_wrong_clip_profile(self):
+        with self.assertRaises(ValueError):
+            replays.generate_calibrated(self.gt, "118575", range(3),
+                self.root / "wrong.jsonl", seed=1, profile={"clip": "117093"},
+                profile_root=self.root)
+
+    def test_cli_calibrated_uses_matching_external_profile_and_distinct_filename(self):
+        media = self.root / "media"
+        media.mkdir()
+        (media / "117093.txt").write_bytes(self.gt.read_bytes())
+        profile = {"schema_version": 1, "clip": "117093", "declared_jitter_px": 9.3,
+                   "cameras": {str(camera): {"strata": {},
+                       "miss_markov": {"p_miss_given_hit": 0, "p_miss_given_miss": 0},
+                       "residuals": {axis: {"mean": 0, "std": 0, "lag1_ar": 0}
+                           for axis in ("center_x_px", "center_y_px", "log_width", "log_height")},
+                       "matched_confidence": {"mean": .8, "std": 0},
+                       "unmatched": {"samples_path": f"cam{camera}.jsonl",
+                                     "mean_per_frame": 0}} for camera in (0, 1)}}
+        evidence = self.root / "profiles"
+        evidence.mkdir()
+        for camera in (0, 1):
+            (evidence / f"cam{camera}.jsonl").write_text("")
+        (evidence / "117093-rf-noise-profile.json").write_text(json.dumps(profile))
+        with patch.object(replays, "DATA_ROOT", self.root), patch.object(sys, "argv", [
+                "replays.py", "--match", "117093", "--mode", "noisy-calibrated",
+                "--count", "3", "--stride", "1", "--profile-dir", str(evidence)]):
+            replays.main()
+        replay = self.root / "replays" / "117093-noisy-calibrated-f0-n3-s1-schema-v2.jsonl"
+        self.assertTrue(replay.exists())
+        self.assertEqual(self.read_jsonl(replay)[0]["params"]["jitter_px"], 9.3)
+        self.assertEqual(len(self.read_jsonl(replay)), 4)
 
     def test_cli_keeps_distinct_noise_levels_and_sample_windows(self):
         media = self.root / "media"
