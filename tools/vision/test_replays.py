@@ -438,6 +438,32 @@ class ReplayTests(unittest.TestCase):
         self.assertEqual(generate.call_args.kwargs["threshold"], 0.20)
         self.assertEqual(generate.call_args.kwargs["resolution"], 640)
 
+    def test_rf_cli_nearby_cutoffs_get_distinct_files(self):
+        (self.root / "media").mkdir()
+        outputs = []
+        for threshold in ("0.201", "0.204"):
+            with patch.object(replays, "DATA_ROOT", self.root), patch.object(replays, "generate_rf") as generate, patch.object(sys, "argv", [
+                    "replays.py", "--match", "117093", "--mode", "rf", "--threshold", threshold]):
+                replays.main()
+                outputs.append(generate.call_args.args[2].name)
+        self.assertEqual(outputs, [
+            "117093-rf-th0.201-res512-f0-n2-s25-schema-v2.jsonl",
+            "117093-rf-th0.204-res512-f0-n2-s25-schema-v2.jsonl",
+        ])
+
+    def test_score_recall_rejects_incomplete_replay_before_writing_evidence(self):
+        import subprocess
+        root = self.root / "evidence"
+        output = root / "detector-recall"
+        output.mkdir(parents=True)
+        replay = output / "117093-rf-th0.20-res512-f0-n900-r15hz-schema-v2.jsonl"
+        replay.write_text(json.dumps(replays.header("rf-detr-small-cpu", {"threshold": 0.2})) + "\n")
+        result = subprocess.run([sys.executable, str(Path(__file__).with_name("score_recall.py")),
+                                 str(root), "117093", "1", "512"], capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("incomplete replay", result.stderr)
+        self.assertEqual(list(output.iterdir()), [replay])
+
     def test_rf_adapter_filters_coco_classes_and_clips_boxes(self):
         class Predictions:
             class_id = [1, 37, 2, 1]

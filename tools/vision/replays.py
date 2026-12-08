@@ -411,7 +411,8 @@ def main():
     if args.mode == "rf":
         variant = f"rf-tiled{args.tiles}" if args.tiles > 1 else "rf"
         if args.threshold != 0.35 or args.resolution != 512:
-            variant += f"-th{args.threshold:.2f}-res{args.resolution}"
+            cutoff = f"{args.threshold:.2f}" if args.threshold == round(args.threshold, 2) else str(args.threshold)
+            variant += f"-th{cutoff}-res{args.resolution}"
     output = output_dir / f"{args.match}-{variant}-{window}-schema-v2.jsonl"
     if args.mode == "rf":
         generate_rf(media / f"{args.match}.mp4", frames, output, args.weights,
