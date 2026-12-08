@@ -16,6 +16,7 @@ enum class CliAction : std::uint8_t {
     kCaptureDiagnostic,
     kDetectorDiagnostic,
     kDetectorStill,
+    kHilRecord,
     kError,
 };
 

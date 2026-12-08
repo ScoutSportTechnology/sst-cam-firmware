@@ -19,6 +19,7 @@ Options:
   --capture-diagnostic  Run isolated Argus check (gate SST_ENABLE_ARGUS_DIAGNOSTIC=1; optional SST_ARGUS_DIAGNOSTIC_START=dark|bright, SST_ARGUS_DIAGNOSTIC_SECONDS=1..600, SST_ARGUS_DIAGNOSTIC_TARGET=0.30 test-only)
   --detector-diagnostic Run gated 4K30 + TensorRT detector (SST_ENABLE_VISION_DETECTOR=1, SST_DETECTOR_ENGINE=path, SST_DETECTOR_SECONDS=1..600)
   --detector-still     Run gated TensorRT on SST_DETECTOR_STILL=/absolute/image.png (no cameras)
+  --hil-record SECONDS  HIL-only dual-camera detector + normal MP4 recorder (SST_HIL=1, detector gate, 1..600)
   -h, --help            Print this help message and exit
 
 Without options, starts the firmware (normal systemd behavior).
@@ -112,6 +113,33 @@ auto ParseCaptureDiagnostic(CliResult& result) -> CliResult {
     return result;
 }
 
+auto ParseHilRecord(CliResult& result, const std::string& seconds) -> CliResult {
+    const char* hil = std::getenv("SST_HIL");
+    if (hil == nullptr || std::string(hil) != "1") {
+        result.action = CliAction::kError;
+        result.error = "sst_cam_firmware: HIL recording disabled (set SST_HIL=1)\n";
+        result.exit_code = 2;
+        return result;
+    }
+    result = ParseDetectorDiagnostic(result);
+    if (result.action == CliAction::kError) {
+        return result;
+    }
+    int parsed = 0;
+    const auto [end, error] =
+        std::from_chars(seconds.data(), seconds.data() + seconds.size(), parsed);
+    if (error != std::errc{} || end != seconds.data() + seconds.size() || parsed < 1 ||
+        parsed > kDefaultDiagnosticSeconds) {
+        result.action = CliAction::kError;
+        result.error = "sst_cam_firmware: HIL recording seconds must be 1..600\n";
+        result.exit_code = 2;
+        return result;
+    }
+    result.diagnostic_seconds = parsed;
+    result.action = CliAction::kHilRecord;
+    return result;
+}
+
 auto ParseDetectorStill(CliResult& result) -> CliResult {
     result = ParseDetectorDiagnostic(result);
     if (result.action == CliAction::kError) {
@@ -141,6 +169,9 @@ auto ParseArgs(int argc, char** argv, const std::string& version,
         return result;
     }
 
+    if (argc == 3 && std::string(argv[1]) == "--hil-record") {
+        return ParseHilRecord(result, argv[2]);
+    }
     if (argc == 2 && std::string(argv[1]) == "--detector-diagnostic") {
         return ParseDetectorDiagnostic(result);
     }
@@ -153,7 +184,8 @@ auto ParseArgs(int argc, char** argv, const std::string& version,
     for (int i = 1; i < argc; ++i) {
         if (argc > 2 && (std::string(argv[i]) == "--capture-diagnostic" ||
                          std::string(argv[i]) == "--detector-diagnostic" ||
-                         std::string(argv[i]) == "--detector-still")) {
+                         std::string(argv[i]) == "--detector-still" ||
+                         std::string(argv[i]) == "--hil-record")) {
             result.action = CliAction::kError;
             result.error = "sst_cam_firmware: diagnostics must be used alone\n";
             result.exit_code = 2;

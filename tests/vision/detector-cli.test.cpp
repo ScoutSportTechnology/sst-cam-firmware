@@ -27,6 +27,39 @@ TEST(DetectorCli, DiagnosticRequiresBothExplicitGateAndEngine) {
     unsetenv("SST_DETECTOR_ENGINE");
 }
 
+TEST(DetectorCli, HilRecordRequiresHilAndDetectorGatesAndBoundedDuration) {
+    std::string app = "sst_cam_firmware";
+    std::string flag = "--hil-record";
+    std::string seconds = "600";
+    std::array args{app.data(), flag.data(), seconds.data()};
+    auto parse = [&] {
+        return sst::control::ParseArgs(static_cast<int>(args.size()), args.data(), "dev", "test");
+    };
+    unsetenv("SST_HIL");
+    unsetenv("SST_ENABLE_VISION_DETECTOR");
+    unsetenv("SST_DETECTOR_ENGINE");
+    EXPECT_EQ(parse().action, sst::control::CliAction::kError);
+    setenv("SST_HIL", "1", 1);
+    EXPECT_EQ(parse().action, sst::control::CliAction::kError);
+    setenv("SST_ENABLE_VISION_DETECTOR", "1", 1);
+    setenv("SST_DETECTOR_ENGINE", "/home/sst/engine.plan", 1);
+    const auto valid = parse();
+    EXPECT_EQ(valid.action, sst::control::CliAction::kHilRecord);
+    EXPECT_EQ(valid.diagnostic_seconds, 600);
+    seconds = "0";
+    EXPECT_EQ(parse().action, sst::control::CliAction::kError);
+    seconds = "601";
+    EXPECT_EQ(parse().action, sst::control::CliAction::kError);
+    seconds = "abc";
+    EXPECT_EQ(parse().action, sst::control::CliAction::kError);
+    seconds = "5";
+    EXPECT_EQ(parse().action, sst::control::CliAction::kHilRecord);
+    unsetenv("SST_HIL");
+    EXPECT_EQ(parse().action, sst::control::CliAction::kError);
+    unsetenv("SST_ENABLE_VISION_DETECTOR");
+    unsetenv("SST_DETECTOR_ENGINE");
+}
+
 TEST(DetectorCli, StillDiagnosticRequiresGateEngineAndAbsoluteImagePath) {
     std::string app = "sst_cam_firmware";
     std::string flag = "--detector-still";
