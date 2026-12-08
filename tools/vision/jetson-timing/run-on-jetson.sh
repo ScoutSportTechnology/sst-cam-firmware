@@ -60,8 +60,10 @@ for mode in idle loaded; do
       # Normal firmware requires an app BLE session before it records. Verify
       # that one exists; otherwise do not pass off capture-only as encode load.
       if systemctl is-active --quiet sst-cam-firmware &&
-         journalctl -u sst-cam-firmware --since '10 seconds ago' --no-pager | grep -q 'RecordingService: recording ->'; then
-        echo 'firmware service and recorder verified; check configured encode profile' > "$E/load-$label.txt"
+         journalctl -u sst-cam-firmware --since '10 seconds ago' --no-pager | grep -q 'RecordingService: recording ->' &&
+         tr '\0' '\n' < "/proc/$(systemctl show -p MainPID --value sst-cam-firmware)/environ" | grep -qx 'SST_X264_PRESET=veryfast' &&
+         tr '\0' '\n' < "/proc/$(systemctl show -p MainPID --value sst-cam-firmware)/environ" | grep -qx 'SST_REC_BITRATE_KBPS=8000'; then
+        echo 'firmware service and recorder verified at veryfast/8000' > "$E/load-$label.txt"
       else
         echo 'FALLBACK: firmware recording not active; requires BLE session + RECORDING_START; using standalone dual Argus + veryfast 8000 kbps x264 MP4' > "$E/load-$label.txt"
         sudo -n systemctl stop sst-cam-firmware
@@ -76,8 +78,9 @@ for mode in idle loaded; do
     (while :; do date -u +%FT%TZ; awk '/^Mem(Available|Free):/ {print}' /proc/meminfo; \
       ps -eo pid,comm,%cpu,rss --sort=-%cpu | head -12; sleep 1; done) > "$E/system-$label.log" &
     cpu_pid=$!
+    # TensorRT 10.16 includes H2D/D2H by default; --includeDataTransfers is unsupported.
     trtexec --loadEngine="$engine" --duration=130 --warmUp=5000 --percentile=99 \
-      --includeDataTransfers > "$E/trtexec-$label.log" 2>&1
+      > "$E/trtexec-$label.log" 2>&1
     grep -q '=== Performance summary ===' "$E/trtexec-$label.log"
     if [[ "$mode" == loaded ]]; then
       if [[ -n "$capture_pid" ]]; then
