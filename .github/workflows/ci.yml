@@ -28,6 +28,7 @@ jobs:
             code:
               - 'src/**'
               - 'tests/**'
+              - 'tools/**'
               - 'cmake/**'
               - 'CMakeLists.txt'
               - 'CMakePresets.json'
@@ -41,6 +42,15 @@ jobs:
               - 'deploy/**'
               - 'justfile'
               - '.github/workflows/**'
+  python-vision:
+    needs: changes
+    if: ${{ always() && (github.event_name != 'pull_request' || needs.changes.result != 'success' || needs.changes.outputs.code == 'true') }}
+    runs-on: ubuntu-latest
+    steps:
+      - run: test '${{ github.event_name }}' != pull_request || test '${{ needs.changes.result }}' = success
+      - uses: actions/checkout@v4
+      - run: PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tools/vision -p 'test_*.py' -v
+
   image:
     runs-on: ubuntu-latest
     outputs:
