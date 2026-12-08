@@ -21,11 +21,11 @@
 #include <string>
 #include <vector>
 
+#include "adapters/vision/detector-input-shape.hpp"
+
 namespace sst::vision {
 namespace {
 constexpr int kBatch = 2;
-constexpr int kWidth = 512;
-constexpr int kHeight = 512;
 constexpr int kBoxes = 300;
 constexpr int kClasses = 91;
 constexpr int kBlockSize = 16;
@@ -106,6 +106,7 @@ struct TensorRtDetector::Impl {
     CUmodule module{nullptr};
     CUfunction prepare{nullptr};
     cudaStream_t stream{nullptr};
+    int input_side{0};
     void* input{nullptr};
     void* dets{nullptr};
     void* labels{nullptr};
@@ -162,8 +163,8 @@ struct TensorRtDetector::Impl {
         Check(cuModuleLoadData(&module, ptx.data()), "load CUDA prepare kernel");
         Check(cuModuleGetFunction(&prepare, module, "prepare"), "find CUDA prepare kernel");
         Check(cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking), "create detector stream");
-        Check(cudaMalloc(&input,
-                         static_cast<std::size_t>(kBatch) * 3 * kWidth * kHeight * sizeof(float)),
+        Check(cudaMalloc(&input, static_cast<std::size_t>(kBatch) * 3 * input_side * input_side *
+                                     sizeof(float)),
               "allocate input");
         Check(cudaMalloc(&dets, kDetsCount * sizeof(float)), "allocate dets");
         Check(cudaMalloc(&labels, kLabelsCount * sizeof(float)), "allocate labels");
@@ -180,7 +181,7 @@ struct TensorRtDetector::Impl {
         }
     }
 
-    void ValidateTensors() const {
+    void ValidateTensors() {
         Require(engine->getNbIOTensors() == 3,
                 "TensorRT engine requires one input and two outputs");
         int inputs = 0;
@@ -192,12 +193,11 @@ struct TensorRtDetector::Impl {
                     std::string("TensorRT requires FP32 I/O: ") + name);
             if (engine->getTensorIOMode(name) == nvinfer1::TensorIOMode::kINPUT) {
                 ++inputs;
-                auto shape = engine->getTensorShape(name);
-                Require(shape.nbDims == 4 && (shape.d[0] == kBatch || shape.d[0] == -1) &&
-                            shape.d[1] == 3 && shape.d[2] == kHeight && shape.d[3] == kWidth,
-                        "TensorRT input must be [2,3,512,512]");
-                shape.d[0] = kBatch;
-                Require(context->setInputShape(name, shape), "TensorRT batch=2 shape rejected");
+                const auto shape = engine->getTensorShape(name);
+                Require(shape.nbDims == 4,
+                        "TensorRT input must be static [2,3,512,512] or [2,3,640,640]");
+                input_side = DetectorInputSide({shape.d[0], shape.d[1], shape.d[2], shape.d[3]});
+                Require(context->setInputShape(name, shape), "TensorRT input shape rejected");
             } else {
                 const std::string output(name);
                 Require(output == "dets" || output == "labels",
@@ -213,7 +213,7 @@ struct TensorRtDetector::Impl {
             const auto shape = context->getTensorShape(name);
             bool valid_shape = false;
             if (is_input) {
-                valid_shape = HasShape(shape, {kBatch, 3, kHeight, kWidth});
+                valid_shape = HasShape(shape, {kBatch, 3, input_side, input_side});
             } else if (std::string(name) == "dets") {
                 valid_shape = HasShape(shape, {kBatch, kBoxes, 4});
             } else {
@@ -254,16 +254,16 @@ struct TensorRtDetector::Impl {
         int chroma_pitch = surface.chroma_pitch;
         int width = static_cast<int>(surface.geometry.width);
         int height = static_cast<int>(surface.geometry.height);
-        int target_width = kWidth;
-        int target_height = kHeight;
+        int target_width = input_side;
+        int target_height = input_side;
         std::array args = {reinterpret_cast<void*>(&luma),     reinterpret_cast<void*>(&chroma),
                            static_cast<void*>(&luma_pitch),    static_cast<void*>(&chroma_pitch),
                            static_cast<void*>(&width),         static_cast<void*>(&height),
                            reinterpret_cast<void*>(&input),    static_cast<void*>(&target_width),
                            static_cast<void*>(&target_height), static_cast<void*>(&batch)};
-        Check(cuLaunchKernel(prepare, (kWidth + kBlockSize - 1) / kBlockSize,
-                             (kHeight + kBlockSize - 1) / kBlockSize, 1, kBlockSize, kBlockSize, 1,
-                             0, reinterpret_cast<CUstream>(stream), args.data(), nullptr),
+        Check(cuLaunchKernel(prepare, (input_side + kBlockSize - 1) / kBlockSize,
+                             (input_side + kBlockSize - 1) / kBlockSize, 1, kBlockSize, kBlockSize,
+                             1, 0, reinterpret_cast<CUstream>(stream), args.data(), nullptr),
               "launch CUDA prepare kernel");
     }
 };
