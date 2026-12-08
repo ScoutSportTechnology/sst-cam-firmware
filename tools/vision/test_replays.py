@@ -405,6 +405,65 @@ class ReplayTests(unittest.TestCase):
         self.assertEqual(generate.call_args.args[2].name, "117093-rf-tiled2-f0-n900-r15hz-schema-v2.jsonl")
         self.assertEqual(generate.call_args.kwargs["tiles"], 2)
 
+    def test_rf_threshold_variant_keeps_ball_and_filters_confidence_without_mutating_source(self):
+        source = self.root / "source.jsonl"
+        target = self.root / "filtered.jsonl"
+        source.write_text("\n".join(json.dumps(row) for row in [
+            replays.header("rf-detr-small-cpu", {"threshold": 0.20, "tiles": 2, "resolution": 512}),
+            replays.record(0, "rf-detr-small-cpu", [
+                {"camera": 0, "class": "person", "confidence": 0.24, "box": {"x": 1, "y": 2, "w": 3, "h": 4}},
+                {"camera": 1, "class": "ball", "confidence": 0.38, "box": {"x": 5, "y": 6, "w": 7, "h": 8}},
+            ])]) + "\n")
+        replays.filter_rf_threshold(source, target, 0.35)
+        header, row = self.read_jsonl(target)
+        self.assertEqual(header["params"], {"threshold": 0.35, "tiles": 2, "resolution": 512})
+        self.assertEqual([d["class"] for d in row["detections"]], ["ball"])
+        self.assertEqual(len(self.read_jsonl(source)[1]["detections"]), 2)
+
+    def test_rf_threshold_variant_rejects_lower_cutoff(self):
+        source = self.root / "source.jsonl"
+        source.write_text(json.dumps(replays.header("rf-detr-small-cpu", {"threshold": 0.25})) + "\n")
+        with self.assertRaises(ValueError):
+            replays.filter_rf_threshold(source, self.root / "lower.jsonl", 0.20)
+
+    def test_rf_cli_threshold_names_distinct_variants_and_passes_resolution(self):
+        media = self.root / "media"
+        media.mkdir()
+        with patch.object(replays, "DATA_ROOT", self.root), patch.object(replays, "generate_rf") as generate, patch.object(sys, "argv", [
+                "replays.py", "--match", "117093", "--mode", "rf", "--rate", "15",
+                "--seconds", "60", "--tiles", "3", "--threshold", "0.20", "--resolution", "640"]):
+            replays.main()
+        self.assertEqual(generate.call_args.args[2].name,
+                         "117093-rf-tiled3-th0.20-res640-f0-n900-r15hz-schema-v2.jsonl")
+        self.assertEqual(generate.call_args.kwargs["threshold"], 0.20)
+        self.assertEqual(generate.call_args.kwargs["resolution"], 640)
+
+    def test_rf_cli_nearby_cutoffs_get_distinct_files(self):
+        (self.root / "media").mkdir()
+        outputs = []
+        for threshold in ("0.201", "0.204"):
+            with patch.object(replays, "DATA_ROOT", self.root), patch.object(replays, "generate_rf") as generate, patch.object(sys, "argv", [
+                    "replays.py", "--match", "117093", "--mode", "rf", "--threshold", threshold]):
+                replays.main()
+                outputs.append(generate.call_args.args[2].name)
+        self.assertEqual(outputs, [
+            "117093-rf-th0.201-res512-f0-n2-s25-schema-v2.jsonl",
+            "117093-rf-th0.204-res512-f0-n2-s25-schema-v2.jsonl",
+        ])
+
+    def test_score_recall_rejects_incomplete_replay_before_writing_evidence(self):
+        import subprocess
+        root = self.root / "evidence"
+        output = root / "detector-recall"
+        output.mkdir(parents=True)
+        replay = output / "117093-rf-th0.20-res512-f0-n900-r15hz-schema-v2.jsonl"
+        replay.write_text(json.dumps(replays.header("rf-detr-small-cpu", {"threshold": 0.2})) + "\n")
+        result = subprocess.run([sys.executable, str(Path(__file__).with_name("score_recall.py")),
+                                 str(root), "117093", "1", "512"], capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("incomplete replay", result.stderr)
+        self.assertEqual(list(output.iterdir()), [replay])
+
     def test_rf_adapter_filters_coco_classes_and_clips_boxes(self):
         class Predictions:
             class_id = [1, 37, 2, 1]
