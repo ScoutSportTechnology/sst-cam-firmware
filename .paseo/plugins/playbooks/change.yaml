@@ -1,0 +1,48 @@
+title: Change loop
+hidden: true
+inputs:
+  goal: { type: string, required: true }
+  scope: { type: string, required: true }
+  done_when: { type: string, required: true }
+  area: { type: string, default: all }
+  plan_path: { type: string, default: none }
+  base: { type: string, default: development }
+outputs:
+  pr_body: { type: string }
+steps:
+  - id: build
+    role:
+      name: builder
+      prompt: |
+        Worktree: {{ worktree }}
+        Goal: {{ inputs.goal }}
+        Scope: {{ inputs.scope }}
+        Done when: {{ inputs.done_when }}
+        Plan: {{ inputs.plan_path }}
+        Base: {{ inputs.base }}
+        Round: {{ loop }}. After round 0, fix exactly what the feedback says.
+      completion: { auto: [success] }
+    inputs: [goal, scope, done_when, plan_path, base]
+    outputs: { pr_body: { type: string } }
+    outcomes: [success, blocked]
+    on:
+      blocked: { ask: "The builder needs your decision.", goto: build, max_loops: 5 }
+  - id: checks
+    needs: [build]
+    script: { run: checks.sh }
+    inputs: [area, base]
+    timeout: 1h
+    on:
+      failure: { goto: build, max_loops: 3 }
+  - id: review
+    needs: [checks]
+    role:
+      name: reviewer
+      prompt: |
+        Review {{ worktree }} against {{ inputs.base }} for the accepted goal: {{ inputs.goal }}.
+        Scope: {{ inputs.scope }}. Done when: {{ inputs.done_when }}.
+      completion: { auto: [ok] }
+    inputs: [goal, scope, done_when, base]
+    outcomes: [ok, changes_requested]
+    on:
+      changes_requested: { goto: build, max_loops: 3 }

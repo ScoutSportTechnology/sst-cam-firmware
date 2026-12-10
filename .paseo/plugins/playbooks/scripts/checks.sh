@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+set -euo pipefail
+area=${PLAYBOOK_INPUT_AREA:-all}
+base=${PLAYBOOK_INPUT_BASE:-development}
+case "$area" in firmware|tools|docs|all) ;; *) printf '{"summary":"Unknown check area: %s"}\n' "$area"; exit 1 ;; esac
+case "$base" in development|main|release/*) ;; *) printf '{"summary":"Invalid base branch"}\n'; exit 1 ;; esac
+fail() { printf '{"summary":"%s"}\n' "$1"; exit 1; }
+git fetch -q origin "$base" || fail "Cannot fetch origin/$base; retry when network is available"
+paths=$(git diff --name-only "origin/$base" --)
+if ! printf '%s\n' "$paths" | grep -Eq '^(src|tests|tools|scripts|cmake|compiler-image|deploy|proto|conan|\.devcontainer|\.github/workflows)/|^(justfile|CMakeLists.txt|CMakePresets.json|conanfile.py|conan.lock)$'; then
+  printf '{"summary":"Documentation-only diff; CI path filter skips build checks"}\n'
+  exit 0
+fi
+export BASE="origin/$base" BASE_REF="$base" CI=true
+if [ "$area" = firmware ] || [ "$area" = tools ] || [ "$area" = all ]; then
+  timeout 3600 just ci changed || fail "just ci changed failed or timed out; inspect lint/compile/test output"
+fi
+if [ "$area" = tools ] || [ "$area" = all ]; then
+  timeout 300 env PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tools/vision -p 'test_*.py' -v || fail "Vision Python tests failed or timed out"
+fi
+printf '{"summary":"Checks passed for %s"}\n' "$area"
