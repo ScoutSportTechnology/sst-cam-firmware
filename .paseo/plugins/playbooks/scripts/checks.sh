@@ -12,8 +12,11 @@ if ! printf '%s\n' "$paths" | grep -Eq '^(src|tests|tools|scripts|cmake|compiler
   exit 0
 fi
 export BASE="origin/$base" BASE_REF="$base" CI=true
+if [ "$area" = docs ]; then
+  fail "Docs area includes CI-triggering paths; choose firmware, tools or all"
+fi
 if [ "$area" = firmware ] || [ "$area" = tools ] || [ "$area" = all ]; then
-  timeout 3600 just ci changed || fail "just ci changed failed or timed out; inspect lint/compile/test output"
+  timeout 3600 just ci || fail "Full just ci failed or timed out; inspect lint/compile/test output"
 fi
 if [ "$area" = tools ] || [ "$area" = all ]; then
   timeout 300 env PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tools/vision -p 'test_*.py' -v || fail "Vision Python tests failed or timed out"

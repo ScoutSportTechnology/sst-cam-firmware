@@ -10,7 +10,9 @@ if [ "$base" != main ] && ! printf '%s\n' "$paths" | grep -Eq '^(src|tests|tools
   printf '{"summary":"No CI run expected for docs-only PR"}\n'
   exit 0
 fi
-runs=$(gh run list --commit "$sha" --limit 100 --json workflowName,status,conclusion,databaseId,createdAt)
+merge_sha=$(gh pr view "$url" --json potentialMergeCommit --jq '.potentialMergeCommit.oid // empty')
+[ -n "$merge_sha" ] || { echo '{"summary":"Waiting for PR merge commit"}'; exit 75; }
+runs=$(gh run list --commit "$merge_sha" --event pull_request --limit 100 --json workflowName,status,conclusion,databaseId,createdAt)
 python3 - "$runs" <<'PY'
 import json
 import sys
