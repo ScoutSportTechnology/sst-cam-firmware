@@ -1,0 +1,49 @@
+title: Jetson hardware test
+inputs:
+  goal: { type: string, required: true }
+  commands: { type: string, required: true, description: Exact offline-committed test script and arguments }
+  duration: { type: string, required: true }
+  cameras: { type: string, required: true }
+  rollback: { type: string, required: true }
+steps:
+  - id: prepare
+    role:
+      name: builder
+      prompt: |
+        Prepare offline in {{ worktree }} for {{ inputs.goal }}. Run the QEMU RTLD_NOW load check
+        in the pinned compiler image and commit the exact scripts before any device access.
+        Do not touch Jetson, push, or run the hardware session.
+    inputs: [goal]
+  - id: review_prepare
+    needs: [prepare]
+    role:
+      name: reviewer
+      prompt: "Verify offline QEMU load check and committed scripts in {{ worktree }}; do not touch the Jetson."
+  - id: approve_hardware
+    needs: [review_prepare]
+    gate:
+      question: |
+        Approve exactly this Jetson session? Runs: {{ playbook.inputs.commands }}.
+        Expected duration: {{ playbook.inputs.duration }}. Cameras: {{ playbook.inputs.cameras }}.
+        Power: session powers on and must power off after exit. Rollback: {{ playbook.inputs.rollback }}.
+        Preparation scripts must be committed and pushed before approval.
+      choices:
+        approved: { label: Approve session, comment: required }
+        rejected: { label: Do not access Jetson, comment: required }
+    on:
+      rejected: end
+  - id: run_hardware
+    needs: [approve_hardware]
+    role:
+      name: builder
+      prompt: |
+        Only after this gate was approved and scripts were pushed, run exactly:
+        /root/.config/opencode/skills/jetson-hil/jetson-hil.sh session -- {{ inputs.commands }}
+        Confirm /root/.config/opencode/skills/jetson-hil/jetson-hil.sh status prints off.
+        Report test outcome, rollback outcome, power-off evidence and duration; do not commit raw logs or media.
+    inputs: [commands]
+  - id: report
+    needs: [run_hardware]
+    role:
+      name: reviewer
+      prompt: "Report the hardware result from {{ worktree }} and confirm power state off; no new Jetson access."

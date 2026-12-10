@@ -205,7 +205,7 @@ PR-gated, Conventional-Commit driven. The cross-build runs **inside the publishe
 | `development` | long, default | `feat/*`, `fix/*` PRs | `vX.Y.Z-alpha.N` on each releasable merge |
 | `release/X.Y.Z` | until X.Y.Z ships | cut from `development` at feature freeze, then `fix/*` PRs only | `vX.Y.Z-beta.N`; `vX.Y.Z-rc.N` once promoted to rc |
 | `main` | long | only `release/X.Y.Z` (and `hotfix/*`) | `vX.Y.Z` by promotion, no rebuild |
-| `feat/*`, `fix/*`, `hotfix/*` | short, deleted after merge | | |
+| `feat/*`, `fix/*`, `chore/*`, `ci/*`, `docs/*`, `hotfix/*` | short, deleted after merge | | |
 
 - **alpha** — construction: compiler-image cross-build + container `ctest` in isolation (no hardware).
 - **beta** — feature freeze for X.Y.Z; fixes only.
@@ -229,7 +229,7 @@ Default `GITHUB_TOKEN` only — no PAT/App. The "Release Tags" ruleset permits c
 **Two non-negotiables:** (1) `main` runs **no failable build/publish job** — it only promotes the already-built, digest-verified beta binary. (2) No CI job pushes a commit back to `main`.
 
 ### Branch + commit + tag rules
-- Flow: `feat/* → development → release/X.Y.Z → main` (Git Flow; levels are tags). `development` is the default integration branch; `release/X.Y.Z` is cut from it at feature freeze and takes fixes only; `main` holds only promoted code. One release branch at a time, same name in proto/firmware/app.
+- Flow: `feat/* → development → release/X.Y.Z → main` (Git Flow; levels are tags). `development` is the default integration branch; `release/X.Y.Z` is cut from it at feature freeze and takes fixes only; `main` holds only promoted code. One release branch at a time, same name in proto/firmware/app. Maintenance branches `chore/*`, `ci/*`, and `docs/*` also PR into `development`; they do not mint alpha tags.
 - `development` / `release/**`: PR + green `lint`/`compile`/`test` to merge. `main`: PR + 1 approval + green `lint`/`compile`/`test` (the `compile` job is skipped on `main`) + **no direct push** (admin/hotfix bypass).
 - Tags `v*` are immutable semver (no delete/move/force-push), including `-alpha.N` / `-beta.N` / `-rc.N` prereleases; only workflows create them.
 - Use Conventional Commits. The **squash-merge subject** drives the alpha bump (shared `resolve-version` action) — a docs/chore-only subject mints no alpha. Breaking is `type(scope)!:` or a `BREAKING CHANGE:` footer; while the major is 0 it bumps the minor.
@@ -415,6 +415,10 @@ The version string is constructed at CMake configure time from:
 - Short git SHA from `git rev-parse --short HEAD`
 
 This allows `sst_cam_firmware --version` to run safely while the systemd service is active — it prints the version and exits immediately without touching BLE, cameras, or WiFi.
+
+## Paseo playbooks
+
+The repo-local playbooks live in `.paseo/plugins/playbooks/`. `change` is a hidden reusable build/check/review loop; `feature`, `bugfix`, `chore`, and `hotfix` open PRs, while `hil` and `release` require explicit human gates. Runs use isolated worktrees; defaults target `origin/development` (hotfixes target `origin/main`). Never use the playbooks to bypass CI or merge `main`; Raul approves release and hardware decisions in chat. Validate changes with Paseo `validate_playbooks`, `shellcheck .paseo/plugins/playbooks/scripts/*.sh`, and the scripts' offline tests. Fresh isolated runs load playbooks from `origin/<base>`, so changes to these files take effect after the PR merges.
 
 ## Scope guardrails
 
