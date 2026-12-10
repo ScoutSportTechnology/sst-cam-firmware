@@ -17,5 +17,7 @@ if [ "$area" = firmware ] || [ "$area" = tools ] || [ "$area" = all ]; then
 fi
 if [ "$area" = tools ] || [ "$area" = all ]; then
   timeout 300 env PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tools/vision -p 'test_*.py' -v || fail "Vision Python tests failed or timed out"
+  image="ghcr.io/scoutsporttechnology/sst-cam-firmware-compiler@$(tr -d '[:space:]' < compiler-image/DIGEST)"
+  timeout 900 docker run --rm --user root -v "$PWD":/workspace -w /workspace -e CI=true -e QEMU_LD_PREFIX=/l4t/targetfs "$image" bash -lc 'scripts/ci/test-detector-module.sh build/test/bin/libsst_tensorrt_detector.so && scripts/ci/test-detector-module.sh build/test/bin/libsst_detector_still.so' || fail "QEMU RTLD_NOW detector load checks failed or timed out"
 fi
 printf '{"summary":"Checks passed for %s"}\n' "$area"

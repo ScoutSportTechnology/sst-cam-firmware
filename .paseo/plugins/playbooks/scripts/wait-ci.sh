@@ -17,14 +17,11 @@ import sys
 runs = sorted(json.loads(sys.argv[1]), key=lambda r: r['createdAt'], reverse=True)
 latest = {r['workflowName']: r for r in reversed(runs)}
 ci = latest.get('ci')
-if not ci:
-    print(json.dumps({'summary': 'Waiting for CI Actions run'}))
-    sys.exit(75)
-if ci['status'] != 'completed':
-    print(json.dumps({'summary': 'CI Actions run still in progress'}))
+if not ci or ci['status'] != 'completed':
+    print(json.dumps({'summary': 'Waiting for ci Actions run'}))
     sys.exit(75)
 if ci['conclusion'] != 'success':
-    print(json.dumps({'summary': 'CI Actions run failed; inspect run ' + str(ci['databaseId'])}))
+    print(json.dumps({'summary': 'ci Actions run failed; inspect run ' + str(ci['databaseId'])}))
     sys.exit(1)
 print(json.dumps({'summary': 'CI Actions run passed'}))
 PY
