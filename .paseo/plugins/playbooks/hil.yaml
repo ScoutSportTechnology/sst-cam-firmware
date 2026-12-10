@@ -19,8 +19,11 @@ steps:
     role:
       name: reviewer
       prompt: "Verify offline QEMU load check and committed scripts in {{ worktree }}; do not touch the Jetson."
-  - id: approve_hardware
+  - id: push_prepare
     needs: [review_prepare]
+    script: { run: push-hil.sh }
+  - id: approve_hardware
+    needs: [push_prepare]
     gate:
       question: |
         Approve exactly this Jetson session? Runs: {{ playbook.inputs.commands }}.
