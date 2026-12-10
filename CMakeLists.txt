@@ -324,6 +324,8 @@ add_executable(sst_cam_firmware src/main.cpp)
 target_link_libraries(sst_cam_firmware PRIVATE
     sst_cam_firmware_internal_libs
 )
+target_include_directories(sst_cam_firmware_internal_libs SYSTEM PRIVATE ${SST_CUDA_INCLUDE})
+target_link_libraries(sst_cam_firmware_internal_libs PUBLIC ${SST_CUDART_LIBRARY})
 
 add_executable(sst_vision_evaluate tools/vision/evaluate.cpp)
 target_link_libraries(sst_vision_evaluate PRIVATE sst_cam_firmware_internal_libs)

@@ -88,6 +88,7 @@
 #include "app/storage/services/recording_service/recording-service.hpp"
 #include "app/streaming/services/streaming_service/streaming-service.hpp"
 #include "app/vision/services/detector-diagnostic.hpp"
+#include "app/vision/services/hil-record.hpp"
 #include "domain/capture/models/camera-config.hpp"
 #include "domain/clock_sync/clock_sync_monitor.hpp"
 #include "domain/control/utils/advertised-name.hpp"
@@ -674,6 +675,7 @@ auto RunFirmware(const sigset_t& mask) -> int {
 // Catch any startup/runtime exception so the failure is LOGGED and the exit is
 // clean, instead of a silent std::terminate/abort that systemd merely restarts
 // (e.g. a malformed config file, or a subsystem that can't reach its hardware).
+// NOLINTNEXTLINE(readability-function-cognitive-complexity)
 auto main(int argc, char* argv[]) -> int {
     if (argc == 2 && std::strcmp(argv[1], "--gpu-probe") == 0) {
         return sst::adapters::control::RunGpuProbe();
@@ -703,6 +705,22 @@ auto main(int argc, char* argv[]) -> int {
     }
 
     // Operator-only diagnostics must not initialize the normal GStreamer/control plane.
+    if (cli_result.action == sst::control::CliAction::kHilRecord) {
+        try {
+            const char* output = std::getenv("SST_HIL_RECORD_OUTPUT");
+            if (output == nullptr || output[0] != '/') {
+                throw std::invalid_argument(
+                    "HIL recording requires SST_HIL_RECORD_OUTPUT=/absolute/new.mp4");
+            }
+            auto detector = sst::vision::LoadTensorRtDetector(std::getenv("SST_DETECTOR_ENGINE"));
+            return sst::vision::RunHilRecording(sst::capture::argus::MakeArgusHardware(), *detector,
+                                                std::chrono::seconds(cli_result.diagnostic_seconds),
+                                                output, std::cout);
+        } catch (const std::exception& e) {
+            spdlog::critical("HIL recording failed: {}", e.what());
+            return 1;
+        }
+    }
     if (cli_result.action == sst::control::CliAction::kDetectorStill) {
         try {
             const auto library_path =
