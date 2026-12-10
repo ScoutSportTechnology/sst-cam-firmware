@@ -1,0 +1,37 @@
+title: Hotfix
+isolation: { mode: worktree, submodules: all, base: main }
+inputs:
+  goal: { type: string, required: true }
+  scope: { type: string, required: true }
+  done_when: { type: string, required: true }
+  area: { type: string, default: all }
+  branch: { type: string, required: true }
+  pr_title: { type: string, required: true }
+  base: { type: string, default: main }
+outputs:
+  pr_url: { type: string }
+steps:
+  - id: change
+    playbook: { name: change }
+    inputs: [goal, scope, done_when, area, base]
+  - id: open_pr
+    needs: [change]
+    script: { run: open-pr.sh }
+    inputs: [branch, pr_title, base, pr_body]
+    outputs: { sha: { type: string }, pr_url: { type: string } }
+  - id: ci
+    needs: [open_pr]
+    script: { run: wait-ci.sh, poll: 1m }
+    inputs: [pr_url, sha, base]
+    timeout: 1h
+    on:
+      failure: { goto: change, max_loops: 2 }
+  - id: approve_main
+    needs: [ci]
+    gate:
+      question: "Raul: approve this hotfix PR to main in chat? A human-controlled merge and main-to-development sync are required; this playbook does not merge main."
+      choices:
+        approved: { label: Approved in chat, comment: required }
+        rejected: { label: Hold, comment: required }
+    on:
+      rejected: fail

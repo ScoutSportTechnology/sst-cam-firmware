@@ -1,0 +1,41 @@
+title: Chore
+inputs:
+  goal: { type: string, required: true }
+  scope: { type: string, required: true }
+  done_when: { type: string, required: true }
+  area: { type: string, default: all }
+  branch: { type: string, required: true }
+  pr_title: { type: string, required: true }
+  plan_path: { type: string, default: none }
+  base: { type: string, default: development }
+outputs:
+  pr_url: { type: string }
+steps:
+  - id: change
+    playbook: { name: change }
+    inputs: [goal, scope, done_when, area, plan_path, base]
+  - id: open_pr
+    needs: [change]
+    script: { run: open-pr.sh }
+    inputs: [branch, pr_title, base, pr_body]
+    outputs: { sha: { type: string }, pr_url: { type: string } }
+  - id: ci
+    needs: [open_pr]
+    script: { run: wait-ci.sh, poll: 1m }
+    inputs: [pr_url, sha, base]
+    timeout: 1h
+    on:
+      failure: { goto: change, max_loops: 2 }
+  - id: approve
+    needs: [ci]
+    gate:
+      question: "Merge {{ steps.open_pr.outputs.pr_url }} into {{ playbook.inputs.base }}?"
+      choices:
+        approved: { label: Merge }
+        rejected: { label: Request changes, comment: required }
+    on:
+      rejected: { goto: change, max_loops: 3 }
+  - id: merge
+    needs: [approve]
+    script: { run: merge-pr.sh }
+    inputs: [pr_url, sha, base]
