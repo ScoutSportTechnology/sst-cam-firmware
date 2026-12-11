@@ -248,6 +248,8 @@ def analyze(audit, truth, replay=None):
                                   "h": p["box"]["h"] * 2} for p in row["persons"]}
         if index and frame["timestamp"] <= frames[index - 1]["timestamp"]:
             raise ValueError("GT timestamps are not increasing")
+        if replay is not None and "sensor_timestamp_ns" not in trace[index]:
+            raise ValueError("audit timestamp missing for replay-backed metric")
         if "sensor_timestamp_ns" in trace[index] and trace[index]["sensor_timestamp_ns"] != frame["timestamp"]:
             raise ValueError("GT/audit timestamp differs")
     if replay is not None:

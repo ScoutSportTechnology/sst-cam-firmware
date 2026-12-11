@@ -143,6 +143,30 @@ class IdentityAuditTests(unittest.TestCase):
                 analyze({"trace": [{"pair_id": 0, "sensor_timestamp_ns": 0, "tracks": []}],
                          "events": [], "full": {"id_switches": 0}}, truth, replay)
 
+    def test_replay_rejects_same_pair_with_different_audit_timestamp(self):
+        with tempfile.TemporaryDirectory() as directory:
+            truth = Path(directory) / "truth.jsonl"
+            replay = Path(directory) / "replay.jsonl"
+            truth.write_text('{"schema_version":1}\n{"pair_id":7,"sensor_timestamp_ns":100,"persons":[]}\n')
+            replay.write_text('{"geometry":{"cameras":[]}}\n'
+                              '{"pair_id":7,"sensor_timestamp_ns":100,"detections":[]}\n')
+            audit = {"trace": [{"pair_id": 7, "sensor_timestamp_ns": 101, "tracks": []}],
+                     "events": [], "full": {"id_switches": 0}}
+            with self.assertRaisesRegex(ValueError, "GT/audit timestamp differs"):
+                analyze(audit, truth, replay)
+
+    def test_replay_rejects_audit_without_verified_timestamp(self):
+        with tempfile.TemporaryDirectory() as directory:
+            truth = Path(directory) / "truth.jsonl"
+            replay = Path(directory) / "replay.jsonl"
+            truth.write_text('{"schema_version":1}\n{"pair_id":7,"sensor_timestamp_ns":100,"persons":[]}\n')
+            replay.write_text('{"geometry":{"cameras":[]}}\n'
+                              '{"pair_id":7,"sensor_timestamp_ns":100,"detections":[]}\n')
+            audit = {"trace": [{"pair_id": 7, "tracks": []}],
+                     "events": [], "full": {"id_switches": 0}}
+            with self.assertRaisesRegex(ValueError, "audit timestamp missing"):
+                analyze(audit, truth, replay)
+
     def test_one_detection_cannot_cover_two_gt_players(self):
         with tempfile.TemporaryDirectory() as directory:
             replay = Path(directory) / "replay.jsonl"

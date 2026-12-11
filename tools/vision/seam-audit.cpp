@@ -232,7 +232,8 @@ auto Run(const std::filesystem::path& replay, const std::filesystem::path& truth
                                       {"w", track.box.w},
                                       {"h", track.box.h}}}});
         }
-        trace.push_back({{"pair_id", pair}, {"tracks", frame_tracks}});
+        trace.push_back(
+            {{"pair_id", pair}, {"sensor_timestamp_ns", timestamp}, {"tracks", frame_tracks}});
         for (std::size_t index = 0; index < persons.size(); ++index) {
             if (!matches[index]) {
                 continue;
