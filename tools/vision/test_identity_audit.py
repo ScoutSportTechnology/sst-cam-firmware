@@ -5,7 +5,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from identity_audit import analyze, summarize_matches, _max_identity_assignment, _frame_matches, box_continuity
+from identity_audit import analyze, summarize_matches, _max_identity_assignment, _frame_matches, _replay_evidence, box_continuity
 
 
 class IdentityAuditTests(unittest.TestCase):
@@ -144,9 +144,17 @@ class IdentityAuditTests(unittest.TestCase):
                          "events": [], "full": {"id_switches": 0}}, truth, replay)
 
     def test_one_detection_cannot_cover_two_gt_players(self):
-        result = self.audit_timeline([10, 11], [1, 1], neighbor=(0, 1))
-        self.assertEqual(result["miss_transitions"], 0)
-        self.assertEqual(result["overlap_transitions"], 1)
+        with tempfile.TemporaryDirectory() as directory:
+            replay = Path(directory) / "replay.jsonl"
+            replay.write_text(json.dumps({"geometry": {"cameras": [{"id": 0, "width": 100,
+                "height": 100, "offset_x": 0, "offset_y": 0}]}}) + "\n" +
+                json.dumps({"pair_id": 0, "sensor_timestamp_ns": 0, "detections": [
+                    {"camera": 0, "class": "person", "box": {"x": 5, "y": 0, "w": 20, "h": 20}}]}) + "\n")
+            frames = [{"pair_id": 0, "timestamp": 0, "gt": {
+                1: {"x": 0, "y": 0, "w": 20, "h": 20},
+                2: {"x": 10, "y": 0, "w": 20, "h": 20}}}]
+            _replay_evidence(frames, replay)
+            self.assertEqual(sum(frames[0]["rf_miss"].values()), 1)
 
     def test_replay_count_mismatch_is_rejected(self):
         with tempfile.TemporaryDirectory() as directory:
