@@ -66,6 +66,8 @@ class AuditTests(unittest.TestCase):
                 subprocess.run(command + [os.environ["SST_VISION_AUDIT_BIN"], str(replay),
                                           str(truth), variant, str(out)], check=True)
                 result = json.loads(out.read_text())
+                self.assertEqual([row["sensor_timestamp_ns"] for row in result["trace"]],
+                                 [0, 40_000_000, 80_000_000])
                 self.assertEqual(result["full"]["matched_instances"], 3)
                 self.assertEqual(result["full"]["id_switches"], 0)
                 if variant == "split":
