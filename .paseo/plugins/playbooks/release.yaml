@@ -1,0 +1,57 @@
+title: Release promotion
+isolation: { mode: worktree, submodules: all, base: development }
+inputs:
+  version: { type: string, required: true, description: X.Y.Z for release/X.Y.Z }
+steps:
+  - id: approve_freeze
+    gate:
+      question: "Raul: freeze {{ playbook.inputs.version }} across proto, firmware and app from development? This creates release branches via GitHub API."
+      choices:
+        approved: { label: Freeze, comment: required }
+        rejected: { label: Hold, comment: required }
+    on: { rejected: end }
+  - id: cut_beta
+    needs: [approve_freeze]
+    role:
+      name: builder
+      prompt: |
+        Follow sst-cam-git-flow: verify the version, the single-release-branch rule and matching
+        proto/app/firmware pins, then use GitHub API to create release/{{ inputs.version }} from
+        development in proto, firmware and app (proto first). Do not hand-tag releases or push
+        protected branches. Existing release.yml produces beta. Report its Actions result.
+        Never merge main, bypass rulesets, or use --admin.
+    inputs: [version]
+  - id: hardware_signoff
+    needs: [cut_beta]
+    gate:
+      question: "Raul: has the latest beta of {{ playbook.inputs.version }} passed the real Jetson and app end-to-end hardware test? Only a confirmed result permits rc dispatch."
+      choices:
+        approved: { label: Hardware passed, comment: required }
+        rejected: { label: Hold release, comment: required }
+    on: { rejected: end }
+  - id: promote_rc
+    needs: [hardware_signoff]
+    role:
+      name: builder
+      prompt: |
+        Dispatch existing release.yml with to=rc on release/{{ inputs.version }} in proto,
+        firmware and app after hardware signoff. Wait for rc workflows; do not create tags by hand.
+    inputs: [version]
+  - id: promotion_pr
+    needs: [promote_rc]
+    role:
+      name: builder
+      prompt: |
+        Open release/{{ inputs.version }} -> main promotion PRs for proto, firmware and app.
+        Confirm one required approval and green required checks. Do not merge any PR to main.
+        Main merges require Raul's chat approval and a human-controlled merge outside this playbook;
+        follow-up main -> development is also a human-controlled branch-to-branch PR.
+    inputs: [version]
+  - id: approve_main
+    needs: [promotion_pr]
+    gate:
+      question: "Raul: approve the promotion PRs to main in chat? This playbook stops here; main merges and later main-to-development sync remain human-controlled."
+      choices:
+        approved: { label: Approved in chat, comment: required }
+        rejected: { label: Hold, comment: required }
+    on: { rejected: end }
