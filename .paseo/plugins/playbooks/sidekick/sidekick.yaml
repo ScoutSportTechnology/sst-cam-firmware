@@ -1,0 +1,6 @@
+# The project's Sidekick: the Playbooks plugin's coordinator agent, which launches runs.
+# Claude sends it the exact inputs for each job; no separate launcher agent is needed.
+sidekick:
+  mode: plan
+  # Few events: each one is a paid turn.
+  watch: [run.failed, run.manager_lost]
