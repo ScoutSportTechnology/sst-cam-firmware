@@ -156,6 +156,29 @@ class IdentityAuditTests(unittest.TestCase):
             _replay_evidence(frames, replay)
             self.assertEqual(sum(frames[0]["rf_miss"].values()), 1)
 
+    def test_all_visible_cameras_must_miss_and_offsets_are_projected(self):
+        with tempfile.TemporaryDirectory() as directory:
+            replay = Path(directory) / "replay.jsonl"
+            replay.write_text(json.dumps({"geometry": {"cameras": [
+                {"id": 0, "width": 3840, "height": 2160, "offset_x": 0, "offset_y": 0},
+                {"id": 1, "width": 3840, "height": 2160, "offset_x": 3660, "offset_y": 0}]}}) + "\n" +
+                json.dumps({"pair_id": 0, "sensor_timestamp_ns": 0, "detections": [
+                    {"camera": 1, "class": "person", "box": {"x": 50, "y": 10, "w": 20, "h": 40}},
+                    {"camera": 0, "class": "ball", "box": {"x": 3710, "y": 10, "w": 20, "h": 40}}]}) + "\n")
+            frames = [{"pair_id": 0, "timestamp": 0, "gt": {
+                1: {"x": 3710, "y": 10, "w": 20, "h": 40}}}]
+            _replay_evidence(frames, replay)
+            self.assertIs(frames[0]["rf_miss"][1], False)
+
+    def test_legacy_two_argument_analysis_marks_crowded_rate_unavailable(self):
+        with tempfile.TemporaryDirectory() as directory:
+            truth = Path(directory) / "truth.jsonl"
+            truth.write_text('{"schema_version":1}\n{"pair_id":0,"sensor_timestamp_ns":0,"persons":[]}\n')
+            result = analyze({"trace": [{"pair_id": 0, "tracks": []}],
+                              "events": [], "full": {"id_switches": 0}}, truth)
+            self.assertIsNone(result["crowded_gap_switches_per_1000"])
+            self.assertEqual(result["crowded_gap_unavailable"], "RF replay not supplied")
+
     def test_replay_count_mismatch_is_rejected(self):
         with tempfile.TemporaryDirectory() as directory:
             truth = Path(directory) / "truth.jsonl"

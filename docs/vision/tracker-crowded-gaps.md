@@ -6,7 +6,7 @@ Baseline tracker: `d3dbdcdd41c5b809baf1d1a0c84dcab6b30c4833`, test preset, split
 
 Per sampled frame, match output tracks to visible GT one-to-one by maximum cardinality then IoU, strictly >0.5. Consecutive **matched observations** of the same GT player give one transition, even when intervening samples have no output match. A transition qualifies when the player's GT box overlaps another GT player's box at IoU >0.1 at either endpoint or in between, **or** at least two consecutive intervening *sampled* frames have no matched RF person detection in every camera where the GT player is visible. RF misses are computed separately per camera with one-to-one matching of clipped GT and projected schema-v2 person boxes; output predictions are not detector observations. Missing GT visibility cannot establish an RF miss. The numerator counts qualifying changed-ID transitions once, including when both overlap and misses apply; denominator counts all qualifying matched transitions. The rate is 1,000 × numerator / denominator (`null` for zero denominator). Overlap and miss counts may sum to more than the union. Neither all raw switches nor GT coverage is redefined.
 
-The audit JSON `episodes` map uses GT IDs as keys. Each entry is a maximal consecutive **sample-index** interval with `state` (`matched`, `absent_output_match`, or `gt_not_visible`), `track_id` (only for matched), and inclusive `start_sample`, `end_sample`, `start_pair_id`, `end_pair_id`. A matched ID change splits an episode. Pair-ID strides do not count as missed sampled frames.
+The audit JSON `episodes` map uses GT IDs as keys. Each entry is a maximal consecutive **sample-index** interval with `state` (`matched`, `absent_output_match`, or `gt_not_visible`), `track_id` (only for matched), and inclusive `start_sample`, `end_sample`, `start_pair_id`, `end_pair_id`. A matched ID change splits an episode. Pair-ID strides do not count as missed sampled frames. With no replay the legacy two-argument audit returns `crowded_gap_switches_per_1000: null` and `crowded_gap_unavailable: "RF replay not supplied"`, never an invented rate.
 
 ## Fresh baseline
 
@@ -16,6 +16,17 @@ The audit JSON `episodes` map uses GT IDs as keys. Each entry is a maximal conse
 | 118575 | 18 / 640 | 28.125 | 27 | 9,939 | 0.501969696969697 | 0.49681967726774245 |
 
 117093 has 1,711 overlap-eligible and 242 miss-eligible transitions; 118575 has 607 and 81, respectively. The overlap/miss union has a positive denominator for both clips. Raw switches independently match `full.id_switches` and `len(events)`; the matched counts agree with the canonical test-preset evaluator.
+
+## Candidate and decision
+
+The baseline ledger identifies 117093 GT 5/19 at pair 390: tracks 22↔6 exchange after GT 5 has an absent-output interval at pair 388. RF observations have only one close person detection in the preceding samples, then two at pair 390; this is an ambiguous crowded reappearance, not established tracker provenance. A three-player synthetic crossing with one missed observation reproduced two changed GT identities through `Tracker::Update`/`PlayerMetrics` (12/12 matched, 2 switches). One candidate increased the existing person-association center-distance tie-break weight from `0.01` to `0.2` without changing gating or other classes; the synthetic test still reported 2 switches, so it did not resolve the motivating case. Full RF split replays under the same test preset produced:
+
+| Candidate clip | Crowded-gap switches / transitions | Switches / 1,000 | All switches | Matched GT / 19,800 | GT continuity | IDF1 |
+|---|---:|---:|---:|---:|---:|---:|
+| 117093 | 199 / 1,767 | 112.62026032823995 | 218 | 13,071 | 0.6601515151515152 | 0.47490120687813736 |
+| 118575 | 18 / 640 | 28.125 | 27 | 9,941 | 0.5020707070707071 | 0.4967254723780278 |
+
+Although the 117093 normalized rate falls slightly because the denominator gains one transition (the numerator remains 199), **118575 IDF1 drops** from 0.49681967726774245 to 0.4967254723780278. Thus the candidate fails the required floor; the production tracker and synthetic candidate test were reverted. The branch ships only the audit, baseline and this measured failed attempt; neither lost output identities nor a shrinking denominator is counted as improvement. Candidate raw audits remain outside Git at `/root/setup/vision-p2-tracker/<clip>-crowded-center02.audit.json`.
 
 ## Reproduce
 

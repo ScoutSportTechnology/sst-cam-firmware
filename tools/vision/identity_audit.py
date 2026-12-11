@@ -274,6 +274,9 @@ def analyze(audit, truth, replay=None):
     result["switches_with_new_track_box_discontinuity"] = switch_discontinuities
     if replay is not None:
         result.update(_crowded_episodes(frames, rows))
+    else:
+        result.update({"crowded_gap_switches_per_1000": None,
+                       "crowded_gap_unavailable": "RF replay not supplied"})
     if result["switches"] != audit["full"]["id_switches"]:
         raise ValueError("independent match timeline disagrees with evaluator")
     return result
