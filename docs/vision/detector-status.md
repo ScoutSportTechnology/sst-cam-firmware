@@ -1,6 +1,12 @@
-# Vision P2 detector status (2026-12-04)
+# Vision P2 detector status (2026-12-11)
 
-Contract and adapters are on [`feat/vision-p2-detector`](https://github.com/ScoutSportTechnology/sst-cam-firmware/tree/feat/vision-p2-detector), rebased onto the merged capture PR #105. JSONL format: [detection-contract.md](detection-contract.md). The `--detector-diagnostic` command is OFF unless `SST_ENABLE_VISION_DETECTOR=1` and `SST_DETECTOR_ENGINE` point to the RF-DETR Small engine. Default firmware pipeline is unchanged.
+## Current merged status
+
+The detector port and adapters merged in [#106](https://github.com/ScoutSportTechnology/sst-cam-firmware/pull/106), after capture #105. JSONL format: [detection-contract.md](detection-contract.md). The `--detector-diagnostic` command remains off unless `SST_ENABLE_VISION_DETECTOR=1` and `SST_DETECTOR_ENGINE` select an engine; the default firmware pipeline is unchanged.
+
+Jetson candidate timing merged in [#112](https://github.com/ScoutSportTechnology/sst-cam-firmware/pull/112): [detector-timing.md](detector-timing.md) compares the existing 512² batch-2 engine, two-tile 512² batch-4, and untiled 640² batch-2 under standalone fallback load, **not** full firmware recording or a rollout acceptance. [#113](https://github.com/ScoutSportTechnology/sst-cam-firmware/pull/113) added support for static 512² and 640² batch-2 engines, reading the input shape from the engine binding; 512² stays the default. It also added gated `--hil-record` mode, requiring `SST_HIL=1` plus the detector gate, to exercise the firmware recorder alongside detection. See [detector-640-hil.md](detector-640-hil.md) for its scope and procedure. **The 512² vs 640² Jetson HIL recording comparison has not been run yet**; neither a 640² production default nor full-pipeline acceptance has been established.
+
+## Historical detector sessions (2026-12-04)
 
 Before hardware use, `scripts/ci/test-detector-module.sh` passed an AArch64 QEMU `dlopen(..., RTLD_NOW)` with CUDA driver stub and found no undefined application/AArch64 atomic symbols. The full rebased `just ci` passed: lint, cross-compile, **109/109** container suites and script tests. The test uses a CUDA stub to verify loading, not GPU inference.
 
@@ -14,4 +20,4 @@ Raul confirmed lights on and movement in front of the rig. The authorized fifth 
 
 **Original strict rule:** 15 Hz and zero capture/pairing drops. Session 5 missed it: 14.8813 Hz and one pair drop. Preserve this result; it was not a strict-rule pass.
 
-**Revised detector-stage acceptance, approved by Raul on 2026-12-04 after session 5:** result rate ≥14.5 Hz over 600 s **or** ≥97% of half the measured paired-frame rate; inference p99 <66.7 ms; capture-ring drops =0 and pairing drops ≤1 per 10 min; a known-positive still produces person boxes and live detections >0 with a person in view. Session 5 **passes this tolerance gate**: 14.8813 Hz (also 99.6% of 17,966 / (2 × 601.358) ≈14.94 Hz), p99 26.9046 ms, ring/pair drops 0/1, still 12 boxes, smoke 510 live detections. This does not waive the known 512-pixel untiled input limitation or constitute a model-accuracy sign-off. No additional Jetson run is authorized. Raw logs remain under `/root/setup/vision-p2-detector-evidence/session5/` outside the repo. Full local report: `/root/setup/vision-p2-detector-report.md`.
+**Revised detector-stage acceptance, approved by Raul on 2026-12-04 after session 5:** result rate ≥14.5 Hz over 600 s **or** ≥97% of half the measured paired-frame rate; inference p99 <66.7 ms; capture-ring drops =0 and pairing drops ≤1 per 10 min; a known-positive still produces person boxes and live detections >0 with a person in view. Session 5 **passes this tolerance gate**: 14.8813 Hz (also 99.6% of 17,966 / (2 × 601.358) ≈14.94 Hz), p99 26.9046 ms, ring/pair drops 0/1, still 12 boxes, smoke 510 live detections. This does not waive the known 512-pixel untiled input limitation or constitute a model-accuracy sign-off. At that time, no additional Jetson run was authorized. Raw logs remain under `/root/setup/vision-p2-detector-evidence/session5/` outside the repo. Full local report: `/root/setup/vision-p2-detector-report.md`.
