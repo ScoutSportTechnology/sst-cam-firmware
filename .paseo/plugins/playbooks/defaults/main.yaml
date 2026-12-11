@@ -1,5 +1,6 @@
 agent: { provider: opencode, model: omniroute/models-high }
 manager: { provider: opencode, model: omniroute/models-high }
 isolation: { mode: worktree, submodules: all, base: development }
+workspace: { archive: on_end, keep_failed: true }
 permissions: { on_request: escalate }
 timeout: 2h
