@@ -27,6 +27,44 @@ class ScriptTests(unittest.TestCase):
             return subprocess.run([SCRIPTS / "wait-ci.sh"], env=env,
                                   capture_output=True, text=True, check=False)
 
+    def run_hil(self, session_rc=0, power="off", commands="bash tests/hil-smoke.sh"):
+        with tempfile.TemporaryDirectory() as temp:
+            fake_device = Path(temp, "jetson-hil.sh")
+            fake_device.write_text("#!/usr/bin/env bash\n"
+                                   "if [ \"$1\" = status ]; then echo \"$POWER_STATE\"; exit 0; fi\n"
+                                   "printf '%s\\n' \"$*\" >> \"$CALLS\"\n"
+                                   "exit \"$SESSION_RC\"\n")
+            fake_device.chmod(0o755)
+            script = Path(temp, "run-hil.sh")
+            script.write_text((SCRIPTS / "run-hil.sh").read_text().replace(
+                "/root/.config/opencode/skills/jetson-hil/jetson-hil.sh", str(fake_device)))
+            script.chmod(0o755)
+            calls = Path(temp, "calls")
+            env = dict(os.environ, PLAYBOOK_INPUT_COMMANDS=commands,
+                       SESSION_RC=str(session_rc), POWER_STATE=power, CALLS=str(calls))
+            result = subprocess.run([script], env=env, capture_output=True,
+                                    text=True, check=False)
+            return result, calls.read_text() if calls.exists() else ""
+
+    def test_hil_session_reports_duration_and_exit_code(self):
+        result, calls = self.run_hil()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(calls, "session -- bash -c bash tests/hil-smoke.sh\n")
+        summary = json.loads(result.stdout.splitlines()[-1])["summary"]
+        self.assertIn("duration", summary)
+        self.assertIn("exit code 0", summary)
+
+    def test_hil_session_failure_still_checks_power(self):
+        result, calls = self.run_hil(session_rc=42)
+        self.assertEqual(result.returncode, 42)
+        self.assertEqual(calls.count("session --"), 1)
+        self.assertIn("exit code 42", json.loads(result.stdout.splitlines()[-1])["summary"])
+
+    def test_hil_session_rejects_power_left_on(self):
+        result, _ = self.run_hil(power="on")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("power state on", json.loads(result.stdout.splitlines()[-1])["summary"])
+
     def test_waits_for_ci_run(self):
         result = self.run_wait([])
         self.assertEqual(result.returncode, 75, result.stdout + result.stderr)
@@ -35,7 +73,10 @@ class ScriptTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             fake_git = Path(temp, "git")
             fake_git.write_text("#!/usr/bin/env bash\n"
-                                "if [ \"$1\" = diff ]; then printf '%s\\n' \"$DIFF_PATHS\"; fi\n")
+                                "if [ \"$1\" = diff ]; then\n"
+                                "  [ \"$3\" = 'origin/development...HEAD' ] || exit 44\n"
+                                "  printf '%s\\n' \"$DIFF_PATHS\"\n"
+                                "fi\n")
             fake_git.chmod(0o755)
             fake_just = Path(temp, "just")
             fake_just.write_text("#!/usr/bin/env bash\necho \"just $*\"\n")

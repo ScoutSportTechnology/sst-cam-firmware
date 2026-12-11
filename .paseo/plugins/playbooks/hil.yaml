@@ -37,14 +37,9 @@ steps:
       rejected: end
   - id: run_hardware
     needs: [approve_hardware]
-    role:
-      name: builder
-      prompt: |
-        Only after this gate was approved and scripts were pushed, run exactly:
-        /root/.config/opencode/skills/jetson-hil/jetson-hil.sh session -- {{ inputs.commands }}
-        Confirm /root/.config/opencode/skills/jetson-hil/jetson-hil.sh status prints off.
-        Report test outcome, rollback outcome, power-off evidence and duration; do not commit raw logs or media.
+    script: { run: run-hil.sh }
     inputs: [commands]
+    timeout: 3h
   - id: report
     needs: [run_hardware]
     role:

@@ -6,7 +6,7 @@ case "$area" in firmware|tools|docs|all) ;; *) printf '{"summary":"Unknown check
 case "$base" in development|main|release/*) ;; *) printf '{"summary":"Invalid base branch"}\n'; exit 1 ;; esac
 fail() { printf '{"summary":"%s"}\n' "$1"; exit 1; }
 git fetch -q origin "$base" || fail "Cannot fetch origin/$base; retry when network is available"
-paths=$(git diff --name-only "origin/$base" --)
+paths=$(git diff --name-only "origin/$base...HEAD" --)
 if ! printf '%s\n' "$paths" | grep -Eq '^(src|tests|tools|scripts|cmake|compiler-image|deploy|proto|conan|\.devcontainer|\.github/workflows)/|^(justfile|CMakeLists.txt|CMakePresets.json|conanfile.py|conan.lock)$'; then
   printf '{"summary":"Documentation-only diff; CI path filter skips build checks"}\n'
   exit 0
