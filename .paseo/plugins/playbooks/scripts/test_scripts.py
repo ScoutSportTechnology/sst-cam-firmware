@@ -6,6 +6,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from unittest import mock
 
 SCRIPTS = Path(__file__).parent
 
@@ -79,12 +80,38 @@ class ScriptTests(unittest.TestCase):
                                 "fi\n")
             fake_git.chmod(0o755)
             fake_just = Path(temp, "just")
-            fake_just.write_text("#!/usr/bin/env bash\necho \"just $*\"\n")
+            fake_just.write_text("#!/usr/bin/env bash\necho \"just $*\"\nexit \"${JUST_RC:-0}\"\n")
             fake_just.chmod(0o755)
+            fake_python = Path(temp, "python3")
+            fake_python.write_text("#!/usr/bin/env bash\necho \"python3 $*\"\n")
+            fake_python.chmod(0o755)
+            fake_docker = Path(temp, "docker")
+            fake_docker.write_text("#!/usr/bin/env bash\necho \"docker $*\"\n")
+            fake_docker.chmod(0o755)
+            Path(temp, "compiler-image").mkdir()
+            Path(temp, "compiler-image", "DIGEST").write_text("sha256:offline-test\n")
             env = dict(os.environ, PLAYBOOK_INPUT_AREA=area, DIFF_PATHS=paths,
                        PLAYBOOK_INPUT_BASE="development", PATH=f"{temp}:{os.environ['PATH']}")
             return subprocess.run([SCRIPTS / "checks.sh"], cwd=temp, env=env,
                                   capture_output=True, text=True, check=False)
+
+    def test_vision_area_runs_full_gate_and_vision_checks(self):
+        result = self.run_checks("vision", "tools/vision/identity_audit.py")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("just ci\n", result.stdout)
+        self.assertIn("python3 -m unittest discover -s tools/vision -p test_*.py -v", result.stdout)
+        self.assertIn("docker run", result.stdout)
+        self.assertIn("libsst_tensorrt_detector.so", result.stdout)
+        self.assertIn("libsst_detector_still.so", result.stdout)
+        self.assertIn("Checks passed for vision", result.stdout)
+
+    def test_vision_area_fails_when_full_gate_fails(self):
+        with mock.patch.dict(os.environ, {"JUST_RC": "17"}):
+            result = self.run_checks("vision", "tools/vision/identity_audit.py")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("Full just ci failed", result.stdout)
+        self.assertNotIn("python3 -m unittest", result.stdout)
+        self.assertNotIn("Checks passed", result.stdout)
 
     def test_docs_area_cannot_skip_code_diff(self):
         result = self.run_checks("docs", "src/main.cpp")
