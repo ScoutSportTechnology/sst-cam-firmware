@@ -1,8 +1,7 @@
-#include "adapters/vision/domain-director.hpp"
-#include "adapters/vision/domain-tracker.hpp"
-
 #include <gtest/gtest.h>
 
+#include "adapters/vision/domain-director.hpp"
+#include "adapters/vision/domain-tracker.hpp"
 #include "adapters/vision/rig-estimate-geometry.hpp"
 
 namespace sst::vision {
@@ -13,11 +12,13 @@ TEST(LivePorts, PreservesSeamIdentitiesAndDirectsTowardTrackedAction) {
     RigEstimateGeometry geometry;
     DomainTracker tracker(geometry);
     DomainDirector director;
-    const DetectionSet initial{1, 1'000'000'000, "replay", 0,
-                               {{0, DetectionClass::kPerson, DetectionRole::kPlayer,
-                                 {3700, 900, 80, 180}, 0.9F},
-                                {1, DetectionClass::kPerson, DetectionRole::kPlayer,
-                                 {40, 900, 80, 180}, 0.9F}}};
+    const DetectionSet initial{
+        1,
+        1'000'000'000,
+        "replay",
+        0,
+        {{0, DetectionClass::kPerson, DetectionRole::kPlayer, {3700, 900, 80, 180}, 0.9F},
+         {1, DetectionClass::kPerson, DetectionRole::kPlayer, {40, 900, 80, 180}, 0.9F}}};
     const auto first = tracker.Update(initial);
     EXPECT_EQ(first.persons.size(), 2);
     auto next = initial;
@@ -41,11 +42,13 @@ TEST(LivePorts, PreservesSeamIdentitiesAndDirectsTowardTrackedAction) {
 TEST(LivePorts, KeepsNonOverlappingViewsSeparate) {
     RigEstimateGeometry geometry;
     DomainTracker tracker(geometry);
-    DetectionSet detections{1, 1'000'000'000, "replay", 0,
-                            {{0, DetectionClass::kPerson, DetectionRole::kPlayer,
-                              {500, 900, 80, 180}, 0.9F},
-                             {1, DetectionClass::kPerson, DetectionRole::kPlayer,
-                              {3000, 900, 80, 180}, 0.9F}}};
+    DetectionSet detections{
+        1,
+        1'000'000'000,
+        "replay",
+        0,
+        {{0, DetectionClass::kPerson, DetectionRole::kPlayer, {500, 900, 80, 180}, 0.9F},
+         {1, DetectionClass::kPerson, DetectionRole::kPlayer, {3000, 900, 80, 180}, 0.9F}}};
     tracker.Update(detections);
     detections.pair_id++;
     detections.sensor_timestamp_ns += 66'666'667;

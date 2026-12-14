@@ -5,12 +5,14 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cmath>
 #include <condition_variable>
 #include <cstdint>
 #include <deque>
 #include <memory>
 #include <mutex>
 #include <stdexcept>
+#include <utility>
 #include <vector>
 
 #include "adapters/processing/opencv/cpu-virtual-camera-renderer.hpp"
@@ -36,6 +38,7 @@ class PairHardware : public sst::capture::argus::Hardware {
     std::mutex mutex;
     std::array<std::deque<std::uint64_t>, 2> timestamps;
     int opened = 0;
+    std::array<std::uint32_t, 2> request_ids{};
     auto Modes(int /*camera*/) -> std::vector<std::uint64_t> override { return {33'333'334}; }
     auto Open(int /*camera*/, const sst::capture::argus::Settings& /*settings*/) -> void override {
         ++opened;
@@ -48,6 +51,7 @@ class PairHardware : public sst::capture::argus::Hardware {
         }
         const auto stamp = queue.front();
         queue.pop_front();
+        ++request_ids[static_cast<std::size_t>(camera)];
         auto& bytes = pixels[static_cast<std::size_t>(camera)].bytes;
         return sst::capture::argus::Sample{
             .slot = 0,
@@ -62,6 +66,9 @@ class PairHardware : public sst::capture::argus::Hardware {
     auto Apply(int /*camera*/, const sst::capture::argus::Controls& /*controls*/) -> void override {
     }
     auto Close(int /*camera*/) -> void override {}
+    auto RequestId(int camera) -> std::uint32_t override {
+        return request_ids[static_cast<std::size_t>(camera)];
+    }
     auto Feed(std::uint64_t time) -> void {
         std::lock_guard lock(mutex);
         timestamps[0].push_back(time);
@@ -74,9 +81,11 @@ class CollectSink final : public sst::buffer::IFrameSink {
     std::mutex mutex;
     std::condition_variable ready;
     std::vector<std::uint8_t> first_pixels;
+    std::vector<std::chrono::steady_clock::time_point> captured_at;
     auto Push(const sst::capture::Frame& frame) -> void override {
         std::lock_guard lock(mutex);
         first_pixels.push_back(frame.planes[0].data[0]);
+        captured_at.push_back(frame.captured_at);
         ready.notify_all();
     }
     auto WaitFor(std::size_t count) -> bool {
@@ -85,25 +94,54 @@ class CollectSink final : public sst::buffer::IFrameSink {
     }
 };
 
+class SolidOverlay final : public sst::overlay::IOverlayFrameSource {
+   public:
+    [[nodiscard]] auto LatestOverlay() const -> std::optional<sst::overlay::RgbaImage> override {
+        return sst::overlay::RgbaImage{4, 2, 16, std::vector<std::uint8_t>(32, 255)};
+    }
+};
+
 class PairDetector final : public sst::vision::IDetector {
    public:
+    std::mutex mutex;
     Results callback;
+    std::vector<sst::vision::DetectionSet> submitted;
+    std::condition_variable ready;
     auto Submit(std::uint64_t pair_id, const FramePair& pair) -> bool override {
-        if (callback) {
-            callback({pair_id,
-                      static_cast<std::uint64_t>(pair.pts.count()),
-                      "fixture",
-                      0,
-                      {{1,
-                        sst::vision::DetectionClass::kPerson,
-                        sst::vision::DetectionRole::kPlayer,
-                        {2200, 900, 80, 160},
-                        0.9F}}});
-        }
+        std::lock_guard lock(mutex);
+        submitted.push_back({pair_id,
+                             static_cast<std::uint64_t>(pair.pts.count()),
+                             "fixture",
+                             0,
+                             {{1,
+                               sst::vision::DetectionClass::kPerson,
+                               sst::vision::DetectionRole::kPlayer,
+                               {2200, 900, 80, 160},
+                               0.9F}}});
+        ready.notify_all();
         return true;
     }
+    auto Deliver(std::size_t index) -> void {
+        Results result;
+        sst::vision::DetectionSet detections;
+        {
+            std::lock_guard lock(mutex);
+            result = callback;
+            detections = submitted.at(index);
+        }
+        if (result) {
+            result(detections);
+        }
+    }
+    auto WaitFor(std::size_t count) -> bool {
+        std::unique_lock lock(mutex);
+        return ready.wait_for(lock, 5s, [&] { return submitted.size() >= count; });
+    }
     [[nodiscard]] auto Skipped() const -> std::uint64_t override { return 0; }
-    auto SetResults(Results results) -> void override { callback = std::move(results); }
+    auto SetResults(Results results) -> void override {
+        std::lock_guard lock(mutex);
+        callback = std::move(results);
+    }
 };
 
 auto CopyCpu(const sst::capture::VideoSurface& surface) -> sst::capture::Frame {
@@ -149,6 +187,42 @@ TEST(VisionLivePipeline, SendsPairedPoseRenderToExistingCleanAndStreamSinks) {
               stream.first_pixels.back());
     EXPECT_EQ(pipeline.CameraHealth(0), sst_cam::CAMERA_HEALTH_OK);
     EXPECT_EQ(pipeline.CameraHealth(1), sst_cam::CAMERA_HEALTH_OK);
+    EXPECT_FALSE(pipeline.IsRunning());
+}
+
+TEST(VisionLivePipeline, PairedDetectionsSteerBothCamerasAndKeepRecordingClean) {
+    auto hardware = std::make_shared<PairHardware>();
+    sst::capture::argus::DirectCapture capture(hardware, true);
+    PairDetector detector;
+    sst::vision::RigEstimateGeometry geometry;
+    sst::vision::DomainTracker tracker(geometry);
+    sst::vision::DomainDirector director;
+    sst::adapters::processing::OpenCvPostprocessor postprocessor(
+        {.output_width = 4, .output_height = 2});
+    sst::adapters::processing::CpuVirtualCameraRenderer renderer(postprocessor, 4, 2, CopyCpu);
+    CollectSink record;
+    CollectSink stream;
+    SolidOverlay overlay;
+    VisionLivePipeline pipeline(capture, detector, tracker, director, renderer, record, stream,
+                                &overlay);
+    ASSERT_TRUE(pipeline.Start());
+    const auto now = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                         std::chrono::steady_clock::now().time_since_epoch())
+                         .count();
+    for (std::int64_t index = 0; index < 12; ++index) {
+        hardware->Feed(static_cast<std::uint64_t>(now + index * 100'000'000));
+        ASSERT_TRUE(stream.WaitFor(static_cast<std::size_t>(index + 1)));
+        ASSERT_TRUE(detector.WaitFor(static_cast<std::size_t>(index + 1)));
+        detector.Deliver(static_cast<std::size_t>(index));
+    }
+    pipeline.Stop();
+    ASSERT_EQ(record.first_pixels.size(), 12);
+    ASSERT_EQ(stream.first_pixels.size(), 12);
+    EXPECT_LT(record.first_pixels.front(), record.first_pixels.back());
+    EXPECT_TRUE(std::is_sorted(record.captured_at.begin(), record.captured_at.end()));
+    EXPECT_EQ(record.captured_at.front().time_since_epoch().count(), now);
+    EXPECT_EQ(record.captured_at.back().time_since_epoch().count(), now + 11LL * 100'000'000);
+    EXPECT_NE(record.first_pixels, stream.first_pixels);
     EXPECT_FALSE(pipeline.IsRunning());
 }
 

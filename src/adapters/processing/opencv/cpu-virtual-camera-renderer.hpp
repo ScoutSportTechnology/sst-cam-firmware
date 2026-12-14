@@ -14,8 +14,7 @@ class CpuVirtualCameraRenderer final : public sst::pipeline::IVirtualCameraRende
     CpuVirtualCameraRenderer(sst::processing::IPostprocessor& postprocessor,
                              std::uint32_t output_width, std::uint32_t output_height,
                              SurfaceCopy copy = {});
-    auto Render(const sst::pipeline::FramePair& pair,
-                const sst::vision::VirtualCameraPose& pose)
+    auto Render(const sst::pipeline::FramePair& pair, const sst::vision::VirtualCameraPose& pose)
         -> std::optional<sst::capture::Frame> override;
 
    private:
