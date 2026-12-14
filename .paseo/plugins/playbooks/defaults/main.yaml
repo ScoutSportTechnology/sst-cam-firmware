@@ -4,5 +4,5 @@ isolation: { mode: worktree, submodules: all, base: development }
 workspace: { archive: on_end, keep_failed: true }
 permissions: { on_request: escalate }
 timeout: 2h
-# Only Raul decides human gates, in the Playbooks panel: no agent outside the run (the Sidekick included) may call resume_gate.
-gates: { on_behalf: deny }
+# The Sidekick may record a gate answer that Raul gives it in its chat (resume_gate); see sidekick/instructions.md.
+gates: { on_behalf: allow }
