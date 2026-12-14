@@ -1,0 +1,13 @@
+# The project's Project Playbooks Manager: the Playbooks plugin's coordinator agent beside the
+# Playbooks screen. It launches runs; Claude sends it the exact inputs for each job.
+# Playbooks >= 0.218 reads this file (project_manager/project_manager.yaml); the old sidekick/ folder is ignored.
+project_playbooks_manager:
+  # Same provider and model as the playbook agents (defaults/main.yaml). Without these the plugin
+  # picks any available provider (on rs-vm-37 it chose a free OpenCode model).
+  provider: opencode
+  model: omniroute/models-high
+  mode: plan
+  # Few events: each one is a paid turn.
+  watch: [run.failed, run.manager_lost]
+  # Subagents it may create (only when Raul asks) use the same provider.
+  subagents: { provider: opencode, model: omniroute/models-high }
