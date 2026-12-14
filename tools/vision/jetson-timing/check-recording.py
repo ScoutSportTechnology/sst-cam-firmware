@@ -41,9 +41,12 @@ def check(log, mp4, seconds):
         raise ValueError('recording duration or frame count too low')
     subprocess.run(['ffmpeg', '-v', 'error', '-xerror', '-i', str(mp4), '-f', 'null', '-'],
                    stdout=subprocess.DEVNULL, check=True)
+    frames = int(streams[0]['nb_frames'])
     print(f'PASS elapsed={elapsed:.2f}s pairs={paired} results={results} hz={hz:.3f} '
-          f'p99={fields["latency_p99_ms"]}ms record={duration:.2f}s '
-          f'frames={streams[0]["nb_frames"]}')
+          f'p99={fields["latency_p99_ms"]}ms '
+          f'ring_dropped={fields["capture_ring_dropped"]} '
+          f'pair_dropped={fields["capture_pair_dropped"]} '
+          f'record={duration:.2f}s frames={frames} fps={frames / duration:.2f}')
 
 
 if __name__ == '__main__':

@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Fast fail-closed checks with a fake ffprobe/ffmpeg boundary, no Jetson."""
 import importlib.util
+import io
 import json
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
@@ -36,6 +38,14 @@ class CheckRecordingTests(unittest.TestCase):
 
     def test_accepts_valid_recording_and_detector_measurement(self):
         self.run_check()
+
+    def test_reports_both_drop_counts_and_encoded_fps(self):
+        output = io.StringIO()
+        with redirect_stdout(output):
+            self.run_check()
+        self.assertIn('ring_dropped=0', output.getvalue())
+        self.assertIn('pair_dropped=1', output.getvalue())
+        self.assertIn('fps=23.33', output.getvalue())
 
     def test_rejects_missing_detector_results(self):
         self.fields['results'] = '0'
