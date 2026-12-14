@@ -6,7 +6,8 @@ project_playbooks_manager:
   # picks any available provider (on rs-vm-37 it chose a free OpenCode model).
   provider: opencode
   model: omniroute/models-high
-  mode: plan
+  # build: in OpenCode plan mode the agent refuses to call start_playbook. Its instructions still forbid editing files or running commands.
+  mode: build
   # Few events: each one is a paid turn.
   watch: [run.failed, run.manager_lost]
   # Subagents it may create (only when Raul asks) use the same provider.
