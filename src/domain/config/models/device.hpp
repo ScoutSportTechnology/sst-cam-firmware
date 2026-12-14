@@ -46,6 +46,7 @@ struct DeviceData {
     std::optional<std::string> manufacturer{std::nullopt};
     std::optional<std::string> timezone{std::nullopt};
     std::optional<std::string> timestamp{std::nullopt};
+    std::optional<std::string> pipeline_mode{std::nullopt};
     std::optional<DeviceConnectivityData> connectivity{std::nullopt};
 };
 

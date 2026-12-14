@@ -11,10 +11,12 @@
 #include <iostream>
 #include <memory>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <thread>
 #include <vector>
 
+#include "adapters/capture/frame/argus/direct-capture.hpp"
 #include "adapters/capture/frame/gstreamer/gstreamer.hpp"
 #include "adapters/control/ble/bluez/bluez-ble-transport.hpp"
 #include "adapters/control/network/ip-ethernet-configurator.hpp"
@@ -41,6 +43,7 @@
 #include "adapters/overlay/cairo/cairo-overlay-renderer.hpp"
 #include "adapters/overlay/timeline/filesystem-overlay-timeline-recorder.hpp"
 #include "adapters/overlay/timeline/overlay-timeline-loader.hpp"
+#include "adapters/processing/opencv/cpu-virtual-camera-renderer.hpp"
 #include "adapters/processing/opencv/opencv-postprocessor.hpp"
 #include "adapters/processing/opencv/opencv-preprocessor.hpp"
 #include "adapters/processing/opencv/opencv-side-by-side-compositor.hpp"
@@ -52,6 +55,9 @@
 #include "adapters/storage/opencv/opencv-thumbnail-writer.hpp"
 #include "adapters/streaming/gst_rtmp/gst-rtmp-streamer.hpp"
 #include "adapters/streaming/gst_rtsp/gst-rtsp-app-stream-server.hpp"
+#include "adapters/vision/domain-director.hpp"
+#include "adapters/vision/domain-tracker.hpp"
+#include "adapters/vision/rig-estimate-geometry.hpp"
 #include "adapters/vision/tensorrt-loader.hpp"
 #include "app/capture/services/capture-diagnostic.hpp"
 #include "app/config/services/config_loader/config-loader.hpp"
@@ -83,6 +89,7 @@
 #include "app/network/services/uplink-manager/uplink-manager.hpp"
 #include "app/overlay/services/overlay_controller/overlay-controller.hpp"
 #include "app/pipeline/services/orchestrator/pipeline-orchestrator.hpp"
+#include "app/pipeline/services/vision-live/vision-live-pipeline.hpp"
 #include "app/session/services/session_cleanup/session-cleanup.hpp"
 #include "app/session/services/session_manager/session-manager.hpp"
 #include "app/storage/services/recording_service/recording-service.hpp"
@@ -175,6 +182,7 @@ auto RunFirmware(const sigset_t& mask) -> int {
     // ── Config (device identity + lens calibration — the only persistent state) ─
     sst::config::app::ConfigLoader config(sst::paths::kConfigDir, sst::paths::kConfigFormat);
     auto cfg = config.get();
+    const bool hybrid_fuse = cfg.device.pipeline_mode.value_or("manual") == "hybrid_fuse";
     const std::filesystem::path video_root =
         cfg.storage.video.value_or(sst::paths::kVideoRootFallback);
     const std::filesystem::path thumbnail_root =
@@ -336,7 +344,7 @@ auto RunFirmware(const sigset_t& mask) -> int {
     // ── Control plane: dispatcher + per-concern handlers ───────────────
     sst::control::CommandDispatcher dispatcher;
 
-    sst::pipeline::PipelineOrchestrator* live_pipeline = nullptr;
+    sst::pipeline::ILivePipeline* live_pipeline = nullptr;
     sst::control::StartupPreflight* live_startup = nullptr;
     const auto camera_health = [&live_pipeline, &live_startup](
                                    std::uint32_t index) -> std::optional<sst_cam::CameraHealth> {
@@ -381,8 +389,14 @@ auto RunFirmware(const sigset_t& mask) -> int {
         }));
     dispatcher.Register(std::make_shared<sst::control::SessionHandler>(
         session_manager, overlay_controller,
-        [] { return std::optional<std::uint32_t>(manual_camera_state.Get()); },
-        [&preview_layout_state] {
+        [&] {
+            return hybrid_fuse ? std::optional<std::uint32_t>{}
+                               : std::optional<std::uint32_t>(manual_camera_state.Get());
+        },
+        [&preview_layout_state, hybrid_fuse] {
+            if (hybrid_fuse) {
+                return std::optional<sst_cam::PreviewLayout>{};
+            }
             return std::optional<sst_cam::PreviewLayout>(
                 preview_layout_state.Get() == sst::streaming::PreviewLayout::kSideBySide
                     ? sst_cam::PREVIEW_LAYOUT_SIDE_BY_SIDE
@@ -452,14 +466,16 @@ auto RunFirmware(const sigset_t& mask) -> int {
     const sst::capture::CameraConfig camera_cfg{};
     const std::string device_model = cfg.device.model.value_or("");
     std::vector<sst::pipeline::CameraChain> camera_chains;
-    camera_chains.push_back(sst::pipeline::CameraChain{
-        .capture = std::make_unique<sst::capture::GStreamerAdapter>(
-            camera_cfg, device_model, sst::runtime_defaults::kCamera0Index),
-        .preprocessor = std::make_unique<sst::adapters::processing::OpenCvPreprocessor>()});
-    camera_chains.push_back(sst::pipeline::CameraChain{
-        .capture = std::make_unique<sst::capture::GStreamerAdapter>(
-            camera_cfg, device_model, sst::runtime_defaults::kCamera1Index),
-        .preprocessor = std::make_unique<sst::adapters::processing::OpenCvPreprocessor>()});
+    if (!hybrid_fuse) {
+        camera_chains.push_back(sst::pipeline::CameraChain{
+            .capture = std::make_unique<sst::capture::GStreamerAdapter>(
+                camera_cfg, device_model, sst::runtime_defaults::kCamera0Index),
+            .preprocessor = std::make_unique<sst::adapters::processing::OpenCvPreprocessor>()});
+        camera_chains.push_back(sst::pipeline::CameraChain{
+            .capture = std::make_unique<sst::capture::GStreamerAdapter>(
+                camera_cfg, device_model, sst::runtime_defaults::kCamera1Index),
+            .preprocessor = std::make_unique<sst::adapters::processing::OpenCvPreprocessor>()});
+    }
     // WB magenta-correction gains are env-tunable so the cast can be dialed in
     // on-device without a rebuild (a fixed grey-world gain over/under-shoots per
     // scene). SST_WB_DISABLE turns it off; SST_WB_{R,G,B}GAIN override each gain.
@@ -518,22 +534,60 @@ auto RunFirmware(const sigset_t& mask) -> int {
     sst::adapters::processing::OpenCvSideBySideCompositor side_by_side_compositor(
         sst::runtime_defaults::kOverlayWidth, sst::runtime_defaults::kOverlayHeight);
 
-    sst::pipeline::PipelineOrchestrator pipeline(
-        std::move(camera_chains), std::move(postprocessor), std::move(decision), recording_service,
-        streaming_service, sst::pipeline::PipelineConfig{}, &raw_capture_sink, &overlay_sink,
-        &side_by_side_compositor, &preview_layout_state, [&session_manager] {
-            session_manager.EndSession(sst::session::SessionEndReason::kCameraFailure);
-        });
-    live_pipeline = &pipeline;
-    dispatcher.Register(std::make_shared<sst::control::PreviewLayoutHandler>(
-        preview_layout_state, sst::runtime_defaults::kOverlayWidth,
-        sst::runtime_defaults::kOverlayHeight));
+    std::unique_ptr<sst::pipeline::PipelineOrchestrator> manual_pipeline;
+    std::shared_ptr<sst::vision::IDetector> hybrid_detector;
+    std::shared_ptr<sst::capture::argus::Hardware> hybrid_hardware;
+    std::unique_ptr<sst::capture::argus::DirectCapture> hybrid_capture;
+    std::unique_ptr<sst::vision::RigEstimateGeometry> hybrid_geometry;
+    std::unique_ptr<sst::vision::DomainTracker> hybrid_tracker;
+    std::unique_ptr<sst::vision::DomainDirector> hybrid_director;
+    std::unique_ptr<sst::adapters::processing::CpuVirtualCameraRenderer> hybrid_renderer;
+    std::unique_ptr<sst::pipeline::VisionLivePipeline> hybrid_pipeline;
+    if (hybrid_fuse) {
+        const char* engine = std::getenv("SST_DETECTOR_ENGINE");
+        if (engine == nullptr || *engine == '\0') {
+            throw std::runtime_error("hybrid_fuse requires SST_DETECTOR_ENGINE");
+        }
+        hybrid_detector = sst::vision::LoadTensorRtDetector(engine);
+        if (!hybrid_detector) {
+            throw std::runtime_error("hybrid_fuse TensorRT engine load failed");
+        }
+        hybrid_hardware = sst::capture::argus::MakeArgusHardware();
+        hybrid_capture =
+            std::make_unique<sst::capture::argus::DirectCapture>(hybrid_hardware, true);
+        hybrid_geometry = std::make_unique<sst::vision::RigEstimateGeometry>();
+        hybrid_tracker = std::make_unique<sst::vision::DomainTracker>(*hybrid_geometry);
+        hybrid_director = std::make_unique<sst::vision::DomainDirector>();
+        hybrid_renderer = std::make_unique<sst::adapters::processing::CpuVirtualCameraRenderer>(
+            *postprocessor, postproc_cfg.output_width, postproc_cfg.output_height);
+        hybrid_pipeline = std::make_unique<sst::pipeline::VisionLivePipeline>(
+            *hybrid_capture, *hybrid_detector, *hybrid_tracker, *hybrid_director, *hybrid_renderer,
+            recording_service, streaming_service, &overlay_sink);
+        live_pipeline = hybrid_pipeline.get();
+    } else {
+        manual_pipeline = std::make_unique<sst::pipeline::PipelineOrchestrator>(
+            std::move(camera_chains), std::move(postprocessor), std::move(decision),
+            recording_service, streaming_service, sst::pipeline::PipelineConfig{},
+            &raw_capture_sink, &overlay_sink, &side_by_side_compositor, &preview_layout_state,
+            [&session_manager] {
+                session_manager.EndSession(sst::session::SessionEndReason::kCameraFailure);
+            });
+        live_pipeline = manual_pipeline.get();
+    }
+    if (!hybrid_fuse) {
+        dispatcher.Register(std::make_shared<sst::control::PreviewLayoutHandler>(
+            preview_layout_state, sst::runtime_defaults::kOverlayWidth,
+            sst::runtime_defaults::kOverlayHeight));
+    }
     dispatcher.Register(
         std::make_shared<sst::control::CameraCalibrationHandler>(calibration_state));
     dispatcher.Register(std::make_shared<sst::control::AutoWhiteBalanceHandler>(frame_color_stats,
                                                                                 calibration_state));
     dispatcher.Register(std::make_shared<sst::control::CameraFocusHandler>(focuser, focus_state));
-    dispatcher.Register(std::make_shared<sst::control::ActiveCameraHandler>(manual_camera_state));
+    if (!hybrid_fuse) {
+        dispatcher.Register(
+            std::make_shared<sst::control::ActiveCameraHandler>(manual_camera_state));
+    }
     // INV6 / AE7: gate SetNetworkConfig (WiFi passphrase) on an encrypted link.
     // Encryption comes from LINK-LEVEL BONDING (KTD / OQ3): the transport registers
     // a Just Works pairing agent + is Pairable, the app calls createBond before
@@ -558,7 +612,7 @@ auto RunFirmware(const sigset_t& mask) -> int {
     // transport starts, so it's wired by the time a command can arrive.
     sst::adapters::storage::OpenCvJpegEncoder jpeg_encoder;
     dispatcher.Register(
-        std::make_shared<sst::control::ThumbnailHandler>(pipeline, jpeg_encoder, NowEpochMs));
+        std::make_shared<sst::control::ThumbnailHandler>(*live_pipeline, jpeg_encoder, NowEpochMs));
 
     std::array<std::int64_t, 2> camera_probe_ms{};
     sst::control::StartupPreflight startup(
@@ -567,11 +621,13 @@ auto RunFirmware(const sigset_t& mask) -> int {
             const auto ethernet = sst::adapters::control::DetectWiredIface();
             const auto gpu = sst::adapters::control::GpuAvailable();
             const auto cameras =
-                pipeline.IsRunning()
-                    ? sst::adapters::control::CameraStatuses{pipeline.CameraHealth(0).value_or(
-                                                                 sst_cam::CAMERA_HEALTH_DOWN),
-                                                             pipeline.CameraHealth(1).value_or(
-                                                                 sst_cam::CAMERA_HEALTH_DOWN)}
+                live_pipeline->IsRunning()
+                    ? sst::adapters::control::CameraStatuses{live_pipeline->CameraHealth(0)
+                                                                 .value_or(
+                                                                     sst_cam::CAMERA_HEALTH_DOWN),
+                                                             live_pipeline->CameraHealth(1)
+                                                                 .value_or(
+                                                                     sst_cam::CAMERA_HEALTH_DOWN)}
                     : sst::adapters::control::ProbeCameras(&camera_probe_ms);
             return sst::control::StartupProbes{
                 .camera0 = cameras[0],
@@ -591,7 +647,7 @@ auto RunFirmware(const sigset_t& mask) -> int {
              },
          .network = [&] { return network_started; },
          .http = [&] { return http_download_server.Start(); },
-         .pipeline = [&] { return pipeline.Start(); }});
+         .pipeline = [&] { return live_pipeline->Start(); }});
     live_startup = &startup;
     startup.Poll();
     auto log_components = [&] {
@@ -608,7 +664,7 @@ auto RunFirmware(const sigset_t& mask) -> int {
             sst_cam::ComponentStatus_Name(status.bluetooth()),
             sst_cam::ComponentStatus_Name(status.storage()), status.clock_synced(),
             ble_transport.IsRunning(), network_started, http_download_server.IsRunning(),
-            pipeline.IsRunning());
+            live_pipeline->IsRunning());
     };
     log_components();
     if (startup.TakeReadyNotification()) {
@@ -667,7 +723,7 @@ auto RunFirmware(const sigset_t& mask) -> int {
     session_manager.EndSession(signo == SIGTERM ? sst::session::SessionEndReason::kShutdown
                                                 : sst::session::SessionEndReason::kReboot);
     session_manager.WaitForFinalization();
-    pipeline.Stop();
+    live_pipeline->Stop();
     return 0;
 }
 }  // namespace

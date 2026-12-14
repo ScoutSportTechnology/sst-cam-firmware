@@ -2,6 +2,8 @@
 #include <spdlog/spdlog.h>
 
 #include <filesystem>
+#include <fstream>
+#include <stdexcept>
 
 #include "../../support/temp-dir.hpp"
 #include "app/config/services/config_loader/config-loader.hpp"
@@ -92,4 +94,29 @@ TEST(ConfigLoaderTest, WritesDefaultsWhenFilesMissing) {
     sst::config::ConfigData cfg2;
     ASSERT_NO_THROW(cfg2 = loader2.get());
     EXPECT_EQ(cfg2.device.name, cfg.device.name);
+    EXPECT_EQ(cfg2.device.pipeline_mode.value_or("manual"), "manual");
+}
+
+TEST(ConfigLoaderTest, RejectsUnknownPipelineModeBeforeCaptureStarts) {
+    sst::test::TempDir dir("config-pipeline-mode");
+    sst::config::app::ConfigLoader defaults(dir.path().string(), "json");
+    ASSERT_NO_THROW(defaults.get());
+    {
+        std::ofstream output(dir.path() / "device.json");
+        output << R"({"name":"test","pipeline_mode":"hybrid_fuze"})";
+    }
+    sst::config::app::ConfigLoader loader(dir.path().string(), "json");
+    EXPECT_THROW(loader.get(), std::runtime_error);
+}
+
+TEST(ConfigLoaderTest, LoadsHybridFuseModeFromDeviceJson) {
+    sst::test::TempDir dir("config-hybrid-mode");
+    sst::config::app::ConfigLoader defaults(dir.path().string(), "json");
+    ASSERT_NO_THROW(defaults.get());
+    {
+        std::ofstream output(dir.path() / "device.json");
+        output << R"({"name":"test","pipeline_mode":"hybrid_fuse"})";
+    }
+    sst::config::app::ConfigLoader loader(dir.path().string(), "json");
+    EXPECT_EQ(loader.get().device.pipeline_mode.value_or("manual"), "hybrid_fuse");
 }
