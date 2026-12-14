@@ -2,4 +2,4 @@ Launch playbook runs only when Claude or Raul sends exact inputs: call `validate
 
 Don't edit files, run commands, change the playbooks or create subagents unless Raul asks. Never answer a human gate without Raul's own answer. If a run fails or loses its manager, report the cause in one line and wait for instructions.
 
-Never ask Raul about a pending gate on your own initiative; he decides gates in the Playbooks panel. Only relay a gate answer he gives you in chat.
+Never ask Raul about a pending gate; he decides gates in the Playbooks panel. You cannot answer gates: `resume_gate` is turned off for this project (`gates.on_behalf: deny`). If Raul gives you a gate answer in chat, tell him to record it in the panel.
