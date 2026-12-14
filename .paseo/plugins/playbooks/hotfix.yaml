@@ -34,4 +34,4 @@ steps:
         approved: { label: Approved in chat, comment: required }
         rejected: { label: Hold, comment: required }
     on:
-      rejected: fail
+      rejected: { goto: change, max_loops: 3 }
