@@ -29,7 +29,7 @@ steps:
         approved: { label: Build plan }
         rejected: { label: Revise plan, comment: required }
     on:
-      rejected: { goto: plan, max_loops: 3 }
+      rejected: { goto: plan, max_loops: 5 }
   - id: change
     needs: [approve_plan]
     playbook: { name: change }
