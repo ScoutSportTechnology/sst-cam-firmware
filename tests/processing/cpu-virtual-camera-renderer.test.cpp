@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <limits>
 #include <memory>
+#include <stdexcept>
 #include <vector>
 
 #include "adapters/processing/opencv/opencv-postprocessor.hpp"
@@ -85,6 +86,15 @@ TEST(CpuVirtualCameraRenderer, ClampsOutsideBothViewsAndOverlapPrefersCameraZero
               nearby.value_or(sst::capture::Frame{}).planes[0].data[0]);
     EXPECT_NE(far_left.value_or(sst::capture::Frame{}).planes[0].data[0],
               far_right.value_or(sst::capture::Frame{}).planes[0].data[0]);
+}
+
+TEST(CpuVirtualCameraRenderer, ExposesGpuCopyFailureToPipeline) {
+    OpenCvPostprocessor postprocess({.output_width = 4, .output_height = 2});
+    CpuVirtualCameraRenderer renderer(postprocess, 4, 2, [](const auto&) -> sst::capture::Frame {
+        throw std::runtime_error("GPU transfer failed");
+    });
+    sst::pipeline::FramePair pair{Surface(20, 220), Surface(40, 180)};
+    EXPECT_THROW(renderer.Render(pair, {960, 1080, 1920}), std::runtime_error);
 }
 
 TEST(CpuVirtualCameraRenderer, RejectsInvalidPoseAndMissingPlanes) {

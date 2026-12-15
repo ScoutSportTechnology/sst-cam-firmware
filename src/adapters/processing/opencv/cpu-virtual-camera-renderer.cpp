@@ -113,13 +113,9 @@ auto CpuVirtualCameraRenderer::Render(const sst::pipeline::FramePair& pair,
                             std::clamp(local_y - static_cast<float>(height) / 2.F, 0.F,
                                        static_cast<float>(surface.geometry.height - height))) &
                         ~1U;
-    try {
-        auto source = copy_(surface);
-        source.captured_at = sst::common::Timestamp(pair.pts);
-        return postprocessor_.Process(source, {crop_x, crop_y, width, height});
-    } catch (const std::exception&) {
-        return std::nullopt;
-    }
+    auto source = copy_(surface);
+    source.captured_at = sst::common::Timestamp(pair.pts);
+    return postprocessor_.Process(source, {crop_x, crop_y, width, height});
 }
 
 }  // namespace sst::adapters::processing

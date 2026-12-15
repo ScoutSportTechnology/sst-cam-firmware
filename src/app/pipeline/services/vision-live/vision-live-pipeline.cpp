@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <chrono>
 #include <exception>
+#include <stdexcept>
 #include <utility>
 
 #include "domain/overlay/services/frame-compositor.hpp"
@@ -12,13 +13,14 @@
 namespace sst::pipeline {
 
 VisionLivePipeline::VisionLivePipeline(
-    sst::capture::argus::DirectCapture& capture, sst::vision::IDetector& detector,
+    sst::capture::IPairedCapture& capture, sst::vision::IDetector& detector,
     sst::vision::ITracker& tracker, sst::vision::IDirector& director,
     IVirtualCameraRenderer& renderer,
     // NOLINTBEGIN(bugprone-easily-swappable-parameters) // floor-ok: clean record vs stream
     sst::buffer::IFrameSink& record_sink, sst::buffer::IFrameSink& stream_sink,
     // NOLINTEND(bugprone-easily-swappable-parameters)
-    sst::overlay::IOverlayFrameSource* overlay_source)
+    sst::overlay::IOverlayFrameSource* overlay_source, std::function<void()> on_camera_failure,
+    std::chrono::milliseconds capture_stall_timeout)
     : capture_(capture),
       detector_(detector),
       tracker_(tracker),
@@ -26,7 +28,9 @@ VisionLivePipeline::VisionLivePipeline(
       renderer_(renderer),
       record_sink_(record_sink),
       stream_sink_(stream_sink),
-      overlay_source_(overlay_source) {
+      overlay_source_(overlay_source),
+      on_camera_failure_(std::move(on_camera_failure)),
+      capture_stall_timeout_(capture_stall_timeout) {
     for (auto& health : health_) {
         health = sst_cam::CAMERA_HEALTH_UNKNOWN;
     }
@@ -43,6 +47,11 @@ auto VisionLivePipeline::Start() -> bool {
     }
     try {
         capture_.Start();
+        last_sample_.fill(std::chrono::steady_clock::now());
+        stall_since_.reset();
+        for (auto& health : health_) {
+            health = sst_cam::CAMERA_HEALTH_UNKNOWN;
+        }
         {
             std::lock_guard lock(mutex_);
             tracks_ = {};
@@ -142,10 +151,44 @@ auto VisionLivePipeline::OnDetections(const sst::vision::DetectionSet& result) -
 auto VisionLivePipeline::Run() -> void {
     while (running_) {
         try {
-            capture_.Poll(0);
-            capture_.Poll(1);
-            const auto now = std::chrono::duration_cast<std::chrono::nanoseconds>(
-                std::chrono::steady_clock::now().time_since_epoch());
+            for (int camera = 0; camera < 2; ++camera) {
+                if (capture_.Poll(camera)) {
+                    last_sample_[camera] = std::chrono::steady_clock::now();
+                }
+            }
+            const auto clock_now = std::chrono::steady_clock::now();
+            bool stalled = false;
+            bool newly_stalled = false;
+            for (std::size_t camera = 0; camera < health_.size(); ++camera) {
+                if (clock_now - last_sample_[camera] >= capture_stall_timeout_) {
+                    if (health_[camera] != sst_cam::CAMERA_HEALTH_RECOVERING) {
+                        spdlog::warn("VisionLivePipeline: camera {} stalled", camera);
+                        newly_stalled = true;
+                    }
+                    health_[camera] = sst_cam::CAMERA_HEALTH_RECOVERING;
+                    stalled = true;
+                }
+            }
+            if (newly_stalled) {
+                capture_.Reset(0);
+                std::lock_guard lock(mutex_);
+                tracks_ = {};
+                tracker_.Reset();
+                director_.Reset();
+                submitted_.clear();
+            }
+            if (stalled) {
+                if (!stall_since_) {
+                    stall_since_ = clock_now;
+                } else if (clock_now - *stall_since_ >= capture_stall_timeout_) {
+                    throw std::runtime_error("camera pair did not recover from stall");
+                }
+                std::this_thread::sleep_for(std::chrono::milliseconds(2));
+                continue;
+            }
+            stall_since_.reset();
+            const auto now =
+                std::chrono::duration_cast<std::chrono::nanoseconds>(clock_now.time_since_epoch());
             auto maybe_pair = capture_.PopDue(now, std::chrono::nanoseconds::zero());
             if (!maybe_pair) {
                 std::this_thread::sleep_for(std::chrono::milliseconds(2));
@@ -205,6 +248,20 @@ auto VisionLivePipeline::Run() -> void {
                 health = sst_cam::CAMERA_HEALTH_DOWN;
             }
             running_ = false;
+            try {
+                capture_.Stop();
+            } catch (const std::exception& cleanup_error) {
+                spdlog::error("VisionLivePipeline: capture cleanup failed: {}",
+                              cleanup_error.what());
+            }
+            if (on_camera_failure_) {
+                try {
+                    on_camera_failure_();
+                } catch (const std::exception& cleanup_error) {
+                    spdlog::error("VisionLivePipeline: session cleanup failed: {}",
+                                  cleanup_error.what());
+                }
+            }
         }
     }
 }

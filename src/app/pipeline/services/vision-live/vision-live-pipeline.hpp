@@ -2,16 +2,18 @@
 
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <optional>
 #include <thread>
 
-#include "adapters/capture/frame/argus/direct-capture.hpp"
 #include "app/buffer/ports/frame-sink.hpp"
+#include "app/capture/ports/paired-capture.hpp"
 #include "app/overlay/ports/overlay-frame-source.hpp"
 #include "app/pipeline/ports/live-pipeline.hpp"
 #include "app/pipeline/ports/virtual-camera-renderer.hpp"
@@ -25,11 +27,13 @@ namespace sst::pipeline {
 
 class VisionLivePipeline final : public ILivePipeline {
    public:
-    VisionLivePipeline(sst::capture::argus::DirectCapture& capture,
-                       sst::vision::IDetector& detector, sst::vision::ITracker& tracker,
-                       sst::vision::IDirector& director, IVirtualCameraRenderer& renderer,
-                       sst::buffer::IFrameSink& record_sink, sst::buffer::IFrameSink& stream_sink,
-                       sst::overlay::IOverlayFrameSource* overlay_source = nullptr);
+    VisionLivePipeline(sst::capture::IPairedCapture& capture, sst::vision::IDetector& detector,
+                       sst::vision::ITracker& tracker, sst::vision::IDirector& director,
+                       IVirtualCameraRenderer& renderer, sst::buffer::IFrameSink& record_sink,
+                       sst::buffer::IFrameSink& stream_sink,
+                       sst::overlay::IOverlayFrameSource* overlay_source = nullptr,
+                       std::function<void()> on_camera_failure = {},
+                       std::chrono::milliseconds capture_stall_timeout = std::chrono::seconds(2));
     ~VisionLivePipeline() override;
     auto Start() -> bool override;
     auto Stop() -> void override;
@@ -46,7 +50,7 @@ class VisionLivePipeline final : public ILivePipeline {
         VisionLivePipeline* owner{nullptr};
     };
     std::shared_ptr<CallbackGate> callback_gate_;
-    sst::capture::argus::DirectCapture& capture_;
+    sst::capture::IPairedCapture& capture_;
     sst::vision::IDetector& detector_;
     sst::vision::ITracker& tracker_;
     sst::vision::IDirector& director_;
@@ -54,6 +58,10 @@ class VisionLivePipeline final : public ILivePipeline {
     sst::buffer::IFrameSink& record_sink_;
     sst::buffer::IFrameSink& stream_sink_;
     sst::overlay::IOverlayFrameSource* overlay_source_;
+    std::function<void()> on_camera_failure_;
+    std::chrono::milliseconds capture_stall_timeout_;
+    std::array<std::chrono::steady_clock::time_point, 2> last_sample_{};
+    std::optional<std::chrono::steady_clock::time_point> stall_since_;
     std::atomic<bool> running_{false};
     std::array<std::atomic<sst_cam::CameraHealth>, 2> health_{};
     std::thread worker_;

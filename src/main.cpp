@@ -562,7 +562,9 @@ auto RunFirmware(const sigset_t& mask) -> int {
             *postprocessor, postproc_cfg.output_width, postproc_cfg.output_height);
         hybrid_pipeline = std::make_unique<sst::pipeline::VisionLivePipeline>(
             *hybrid_capture, *hybrid_detector, *hybrid_tracker, *hybrid_director, *hybrid_renderer,
-            recording_service, streaming_service, &overlay_sink);
+            recording_service, streaming_service, &overlay_sink, [&session_manager] {
+                session_manager.EndSession(sst::session::SessionEndReason::kCameraFailure);
+            });
         live_pipeline = hybrid_pipeline.get();
     } else {
         manual_pipeline = std::make_unique<sst::pipeline::PipelineOrchestrator>(
