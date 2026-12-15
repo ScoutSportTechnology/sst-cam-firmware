@@ -628,6 +628,48 @@ TEST(VisionLivePipeline, NotifiesSessionWhenCaptureFailsAfterStart) {
     EXPECT_EQ(failures, 1);
 }
 
+TEST(VisionLivePipeline, FailsSelectedSessionWhenAcceptedResultsNeverArrive) {
+    class DropFrame final : public IVirtualCameraRenderer {
+       public:
+        auto Render(const FramePair&, const sst::vision::VirtualCameraPose&)
+            -> std::optional<sst::capture::Frame> override {
+            return std::nullopt;
+        }
+    } renderer;
+    auto hardware = std::make_shared<PairHardware>();
+    sst::capture::argus::DirectCapture capture(hardware, true);
+    PairDetector detector;
+    sst::vision::RigEstimateGeometry geometry;
+    sst::vision::DomainTracker tracker(geometry);
+    sst::vision::DomainDirector director;
+    CollectSink record;
+    CollectSink stream;
+    std::mutex mutex;
+    std::condition_variable failure;
+    bool failed = false;
+    VisionLivePipeline pipeline(capture, detector, tracker, director, renderer, record, stream,
+                                nullptr, [&] {
+                                    std::lock_guard lock(mutex);
+                                    failed = true;
+                                    failure.notify_one();
+                                });
+    ASSERT_TRUE(pipeline.Start());
+    const auto now = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                         std::chrono::steady_clock::now().time_since_epoch())
+                         .count();
+    for (std::uint64_t index = 0; index <= 64; ++index) {
+        hardware->Feed(static_cast<std::uint64_t>(now) + index * 100'000'000);
+        ASSERT_TRUE(detector.WaitFor(index + 1));
+    }
+    {
+        std::unique_lock lock(mutex);
+        EXPECT_TRUE(failure.wait_for(lock, 2s, [&] { return failed; }));
+    }
+    EXPECT_FALSE(pipeline.IsRunning());
+    EXPECT_EQ(pipeline.CameraHealth(0), sst_cam::CAMERA_HEALTH_DOWN);
+    pipeline.Stop();
+}
+
 TEST(VisionLivePipeline, FailsSelectedSessionWhenDetectorRejectsOrThrows) {
     class FailingDetector final : public PairDetector {
        public:
