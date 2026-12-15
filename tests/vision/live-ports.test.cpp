@@ -39,6 +39,28 @@ TEST(LivePorts, PreservesSeamIdentitiesAndDirectsTowardTrackedAction) {
     EXPECT_LT(pose.center_x, 3750);
 }
 
+TEST(LivePorts, FusesTwoSeamViewsOnlyAfterEstablishingOneIdentity) {
+    RigEstimateGeometry geometry;
+    DomainTracker tracker(geometry);
+    DetectionSet detections{
+        1,
+        1'000'000'000,
+        "replay",
+        0,
+        {{0, DetectionClass::kPerson, DetectionRole::kPlayer, {3700, 900, 80, 180}, 0.9F}}};
+    const auto seed = tracker.Update(detections);
+    ASSERT_EQ(seed.persons.size(), 1);
+    const auto identity = seed.persons.front().id;
+    detections.pair_id++;
+    detections.sensor_timestamp_ns += 66'666'667;
+    detections.detections.push_back(
+        {1, DetectionClass::kPerson, DetectionRole::kPlayer, {40, 900, 80, 180}, 0.8F});
+    const auto fused = tracker.Update(detections);
+    ASSERT_EQ(fused.persons.size(), 1);
+    EXPECT_EQ(fused.persons.front().id, identity);
+    EXPECT_NEAR(fused.persons.front().box.x, 3700, 40);
+}
+
 TEST(LivePorts, KeepsNonOverlappingViewsSeparate) {
     RigEstimateGeometry geometry;
     DomainTracker tracker(geometry);
