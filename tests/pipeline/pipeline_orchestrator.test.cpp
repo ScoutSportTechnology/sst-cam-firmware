@@ -978,6 +978,37 @@ TEST(PipelineOrchestratorTest, SideBySideCompositesBothCamerasToStream) {
 // camera 1, so the stream keeps flowing camera-1 frames even when camera 0 is
 // fully stalled (dead). Under the old hardcoded cam0 cadence a stalled cam0 would
 // pace the whole loop off its pop-timeout regardless of the selection.
+TEST(PipelineOrchestratorTest, DefaultManualSelectionStillRoutesBothSinksAfterSwitch) {
+    constexpr std::uint64_t kCam1IdBase = 1000;
+    ManualCameraState selected;
+    CountingSink record_sink;
+    CountingSink stream_sink;
+    PipelineOrchestrator orchestrator(
+        TwoCameras(std::make_unique<FakeCapture>(kCam0Dims), std::make_unique<FakePreprocessor>(),
+                   std::make_unique<FakeCapture>(kCam1Dims, false, kCam1IdBase),
+                   std::make_unique<FakePreprocessor>()),
+        std::make_unique<FakePostprocessor>(), std::make_unique<ManualDecision>(selected),
+        record_sink, stream_sink, FastConfig());
+    ASSERT_TRUE(orchestrator.Start());
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (std::chrono::steady_clock::now() < deadline &&
+           std::get<0>(stream_sink.Snapshot()) == 0) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(kIdlePollMs));
+    }
+    ASSERT_GT(std::get<0>(stream_sink.Snapshot()), 0);
+    EXPECT_LT(std::get<1>(record_sink.Snapshot()), kCam1IdBase);
+    EXPECT_LT(std::get<1>(stream_sink.Snapshot()), kCam1IdBase);
+    selected.Set(1);
+    while (std::chrono::steady_clock::now() < deadline &&
+           (std::get<1>(record_sink.Snapshot()) < kCam1IdBase ||
+            std::get<1>(stream_sink.Snapshot()) < kCam1IdBase)) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(kIdlePollMs));
+    }
+    orchestrator.Stop();
+    EXPECT_GE(std::get<1>(record_sink.Snapshot()), kCam1IdBase);
+    EXPECT_GE(std::get<1>(stream_sink.Snapshot()), kCam1IdBase);
+}
+
 TEST(PipelineOrchestratorTest, CadenceFollowsSelectionSoSelectedCameraStreamsWhenOtherStalls) {
     constexpr std::uint64_t kCam1IdBase = 1000;
     ManualCameraState camera_state;
