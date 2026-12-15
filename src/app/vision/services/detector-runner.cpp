@@ -23,7 +23,8 @@ DetectorRunner::~DetectorRunner() {
     }
 }
 
-auto DetectorRunner::Offer(std::uint64_t pair_id, const sst::pipeline::FramePair& pair) -> void {
+auto DetectorRunner::Offer(std::uint64_t pair_id, const sst::pipeline::FramePair& pair,
+                           const std::function<void()>& on_accepted) -> void {
     if (!deployment_gate_) {
         return;
     }
@@ -35,10 +36,20 @@ auto DetectorRunner::Offer(std::uint64_t pair_id, const sst::pipeline::FramePair
         ++skipped_;
         return;
     }
+    // Register before waking the worker, which may invoke the callback synchronously.
+    if (on_accepted) {
+        on_accepted();
+    }
     last_submission_ = pair.pts;
     // The runner owns the accepted pair until inference finishes on its separate worker.
     pending_.emplace(pair_id, pair);
     ready_.notify_one();
+}
+
+auto DetectorRunner::Reset() -> void {
+    std::lock_guard lock(mutex_);
+    pending_.reset();
+    last_submission_.reset();
 }
 
 auto DetectorRunner::Skipped() const -> std::uint64_t {

@@ -61,6 +61,7 @@ class VisionLivePipeline final : public ILivePipeline {
     std::function<void()> on_camera_failure_;
     std::chrono::milliseconds capture_stall_timeout_;
     std::array<std::chrono::steady_clock::time_point, 2> last_sample_{};
+    std::chrono::steady_clock::time_point last_pair_time_;
     std::optional<std::chrono::steady_clock::time_point> stall_since_;
     std::atomic<bool> running_{false};
     std::array<std::atomic<sst_cam::CameraHealth>, 2> health_{};

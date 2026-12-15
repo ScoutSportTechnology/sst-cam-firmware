@@ -20,7 +20,9 @@ class DetectorRunner {
     ~DetectorRunner();
     DetectorRunner(const DetectorRunner&) = delete;
     auto operator=(const DetectorRunner&) -> DetectorRunner& = delete;
-    auto Offer(std::uint64_t pair_id, const sst::pipeline::FramePair& pair) -> void;
+    auto Offer(std::uint64_t pair_id, const sst::pipeline::FramePair& pair,
+               const std::function<void()>& on_accepted = {}) -> void;
+    auto Reset() -> void;
     [[nodiscard]] auto Skipped() const -> std::uint64_t;
 
    private:

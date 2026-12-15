@@ -48,6 +48,7 @@ auto VisionLivePipeline::Start() -> bool {
     try {
         capture_.Start();
         last_sample_.fill(std::chrono::steady_clock::now());
+        last_pair_time_ = last_sample_[0];
         stall_since_.reset();
         for (auto& health : health_) {
             health = sst_cam::CAMERA_HEALTH_UNKNOWN;
@@ -171,22 +172,46 @@ auto VisionLivePipeline::Run() -> void {
             }
             if (newly_stalled) {
                 capture_.Reset(0);
+                runner_->Reset();
                 std::lock_guard lock(mutex_);
                 tracks_ = {};
+                last_detection_id_ = last_detection_pts_ = latest_pair_pts_ = 0;
                 tracker_.Reset();
                 director_.Reset();
                 submitted_.clear();
             }
-            if (stalled) {
+            if (!stalled && !stall_since_ &&
+                clock_now - last_pair_time_ >= capture_stall_timeout_) {
+                spdlog::warn("VisionLivePipeline: synchronized pair stalled");
+                capture_.Reset(0);
+                runner_->Reset();
+                std::lock_guard lock(mutex_);
+                tracks_ = {};
+                last_detection_id_ = last_detection_pts_ = latest_pair_pts_ = 0;
+                tracker_.Reset();
+                director_.Reset();
+                submitted_.clear();
+                stalled = true;
+                for (auto& health : health_) {
+                    health = sst_cam::CAMERA_HEALTH_RECOVERING;
+                }
+            }
+            if (stall_since_ && !stalled) {
+                for (auto& health : health_) {
+                    health = sst_cam::CAMERA_HEALTH_RECOVERING;
+                }
+            }
+            if (stalled || stall_since_) {
                 if (!stall_since_) {
                     stall_since_ = clock_now;
                 } else if (clock_now - *stall_since_ >= capture_stall_timeout_) {
                     throw std::runtime_error("camera pair did not recover from stall");
                 }
-                std::this_thread::sleep_for(std::chrono::milliseconds(2));
-                continue;
+                if (stalled) {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(2));
+                    continue;
+                }
             }
-            stall_since_.reset();
             const auto now =
                 std::chrono::duration_cast<std::chrono::nanoseconds>(clock_now.time_since_epoch());
             auto maybe_pair = capture_.PopDue(now, std::chrono::nanoseconds::zero());
@@ -195,35 +220,34 @@ auto VisionLivePipeline::Run() -> void {
                 continue;
             }
             auto pair = std::move(*maybe_pair);
-            for (auto& health : health_) {
-                health = sst_cam::CAMERA_HEALTH_OK;
-            }
             sst::vision::VirtualCameraPose pose;
             {
                 std::lock_guard lock(mutex_);
                 const auto pts = static_cast<std::uint64_t>(pair.pts.count());
-                if (latest_pair_pts_ != 0 && pts <= latest_pair_pts_) {
-                    continue;
-                }
                 if (pair.discontinuity) {
                     tracks_ = {};
-                    last_detection_id_ = last_detection_pts_ = 0;
+                    last_detection_id_ = last_detection_pts_ = latest_pair_pts_ = 0;
                     tracker_.Reset();
                     director_.Reset();
                     submitted_.clear();
+                    runner_->Reset();
+                }
+                if (latest_pair_pts_ != 0 && pts <= latest_pair_pts_) {
+                    continue;
                 }
                 ++last_pair_id_;
                 latest_pair_pts_ = pts;
-                submitted_.emplace_back(last_pair_id_, pts);
-                constexpr std::size_t kMaximumSubmitted = 4;
-                if (submitted_.size() > kMaximumSubmitted) {
-                    submitted_.pop_front();
-                }
                 pose = director_.Pose(tracks_, pts);
+                // The runner retains at most one borrowed pair for inference; render
+                // while this pair still owns both surfaces.
+                runner_->Offer(last_pair_id_, pair,
+                               [&] { submitted_.emplace_back(last_pair_id_, pts); });
             }
-            // The runner retains at most one borrowed pair for inference; render
-            // while this pair still owns both surfaces.
-            runner_->Offer(last_pair_id_, pair);
+            last_pair_time_ = clock_now;
+            stall_since_.reset();
+            for (auto& health : health_) {
+                health = sst_cam::CAMERA_HEALTH_OK;
+            }
             auto final_frame = renderer_.Render(pair, pose);
             if (!final_frame) {
                 continue;

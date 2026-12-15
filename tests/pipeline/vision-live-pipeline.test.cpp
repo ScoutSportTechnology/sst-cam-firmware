@@ -98,6 +98,11 @@ class PairHardware : public sst::capture::argus::Hardware {
         std::lock_guard lock(mutex);
         timestamps[0].push_back(time);
     }
+    auto FeedSkewed(std::uint64_t time) -> void {
+        std::lock_guard lock(mutex);
+        timestamps[0].push_back(time);
+        timestamps[1].push_back(time + 50'000'000);
+    }
 };
 
 class RecordingRenderer final : public IVirtualCameraRenderer {
@@ -373,6 +378,77 @@ TEST(VisionLivePipeline, ClearsOldDetectionsAfterCaptureDiscontinuity) {
     EXPECT_EQ(record.captured_at.back().time_since_epoch().count(), now + 200'000'000);
 }
 
+TEST(VisionLivePipeline, RendersLowerTimestampEpochAfterCaptureRestart) {
+    auto hardware = std::make_shared<PairHardware>();
+    sst::capture::argus::DirectCapture capture(hardware, true);
+    PairDetector detector;
+    sst::vision::RigEstimateGeometry geometry;
+    sst::vision::DomainTracker tracker(geometry);
+    sst::vision::DomainDirector director;
+    sst::adapters::processing::OpenCvPostprocessor postprocessor(
+        {.output_width = 4, .output_height = 2});
+    sst::adapters::processing::CpuVirtualCameraRenderer renderer(postprocessor, 4, 2, CopyCpu);
+    CollectSink record;
+    CollectSink stream;
+    VisionLivePipeline pipeline(capture, detector, tracker, director, renderer, record, stream);
+    ASSERT_TRUE(pipeline.Start());
+    const auto now = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                         std::chrono::steady_clock::now().time_since_epoch())
+                         .count();
+    hardware->Feed(static_cast<std::uint64_t>(now));
+    ASSERT_TRUE(stream.WaitFor(1));
+    hardware->FeedCameraZero(static_cast<std::uint64_t>(now) - 1);
+    const auto lower = static_cast<std::uint64_t>(now - 1'000'000'000);
+    hardware->Feed(lower);
+    ASSERT_TRUE(stream.WaitFor(2));
+    pipeline.Stop();
+    EXPECT_EQ(record.captured_at.size(), 2);
+    EXPECT_EQ(record.captured_at.back().time_since_epoch().count(), lower);
+    EXPECT_EQ(pipeline.CameraHealth(0), sst_cam::CAMERA_HEALTH_OK);
+}
+
+TEST(VisionLivePipeline, AcceptsDelayedInferenceAfterMoreThanFourOutputPairs) {
+    auto hardware = std::make_shared<PairHardware>();
+    sst::capture::argus::DirectCapture capture(hardware, true);
+    PairDetector detector;
+    sst::vision::RigEstimateGeometry geometry;
+    sst::vision::DomainTracker tracker(geometry);
+    sst::vision::DomainDirector director;
+    sst::adapters::processing::OpenCvPostprocessor postprocessor(
+        {.output_width = 4, .output_height = 2});
+    sst::adapters::processing::CpuVirtualCameraRenderer renderer(postprocessor, 4, 2, CopyCpu);
+    RecordingRenderer observed(renderer);
+    CollectSink record;
+    CollectSink stream;
+    VisionLivePipeline pipeline(capture, detector, tracker, director, observed, record, stream);
+    ASSERT_TRUE(pipeline.Start());
+    const auto now = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                         std::chrono::steady_clock::now().time_since_epoch())
+                         .count();
+    for (std::uint64_t index = 0; index < 6; ++index) {
+        hardware->Feed(static_cast<std::uint64_t>(now) + index * 100'000'000);
+        ASSERT_TRUE(stream.WaitFor(index + 1));
+        ASSERT_TRUE(detector.WaitFor(index + 1));
+        if (index < 5) {
+            detector.Deliver(index);
+        }
+    }
+    for (std::uint64_t index = 6; index < 9; ++index) {
+        hardware->Feed(static_cast<std::uint64_t>(now) + index * 100'000'000);
+        ASSERT_TRUE(stream.WaitFor(index + 1));
+    }
+    auto delayed = detector.Submitted(5);
+    delayed.detections.front().box.x = 2100;
+    detector.DeliverResult(delayed);
+    for (std::uint64_t index = 9; index < 13; ++index) {
+        hardware->Feed(static_cast<std::uint64_t>(now) + index * 100'000'000);
+        ASSERT_TRUE(stream.WaitFor(index + 1));
+    }
+    pipeline.Stop();
+    ASSERT_EQ(observed.poses.size(), 13);
+    EXPECT_LT(observed.poses.back().center_x, observed.poses[8].center_x);
+}
+
 TEST(VisionLivePipeline, IgnoresSavedInFlightCallbackAfterStop) {
     auto hardware = std::make_shared<PairHardware>();
     sst::capture::argus::DirectCapture capture(hardware, true);
@@ -470,6 +546,52 @@ TEST(VisionLivePipeline, FailsSessionWhenCameraStallDoesNotRecover) {
     EXPECT_FALSE(pipeline.IsRunning());
     EXPECT_EQ(pipeline.CameraHealth(0), sst_cam::CAMERA_HEALTH_DOWN);
     EXPECT_TRUE(record.first_pixels.empty());
+    pipeline.Stop();
+}
+
+TEST(VisionLivePipeline, FailsSessionWhenFreshSamplesNeverSynchronize) {
+    auto hardware = std::make_shared<PairHardware>();
+    sst::capture::argus::DirectCapture capture(hardware, true);
+    PairDetector detector;
+    sst::vision::RigEstimateGeometry geometry;
+    sst::vision::DomainTracker tracker(geometry);
+    sst::vision::DomainDirector director;
+    sst::adapters::processing::OpenCvPostprocessor postprocessor(
+        {.output_width = 4, .output_height = 2});
+    sst::adapters::processing::CpuVirtualCameraRenderer renderer(postprocessor, 4, 2, CopyCpu);
+    CollectSink record;
+    CollectSink stream;
+    std::mutex mutex;
+    std::condition_variable failure;
+    bool failed = false;
+    VisionLivePipeline pipeline(
+        capture, detector, tracker, director, renderer, record, stream, nullptr,
+        [&] {
+            std::lock_guard lock(mutex);
+            failed = true;
+            failure.notify_one();
+        },
+        60ms);
+    ASSERT_TRUE(pipeline.Start());
+    const auto now = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                         std::chrono::steady_clock::now().time_since_epoch())
+                         .count();
+    hardware->Feed(static_cast<std::uint64_t>(now));
+    ASSERT_TRUE(stream.WaitFor(1));
+    const auto deadline = std::chrono::steady_clock::now() + 500ms;
+    std::uint64_t index = 1;
+    while (pipeline.IsRunning() && std::chrono::steady_clock::now() < deadline) {
+        hardware->FeedSkewed(static_cast<std::uint64_t>(now) + index * 100'000'000);
+        ++index;
+        std::this_thread::sleep_for(2ms);
+    }
+    EXPECT_FALSE(pipeline.IsRunning());
+    {
+        std::lock_guard lock(mutex);
+        EXPECT_TRUE(failed);
+    }
+    EXPECT_EQ(pipeline.CameraHealth(0), sst_cam::CAMERA_HEALTH_DOWN);
+    EXPECT_EQ(record.first_pixels.size(), 1);
     pipeline.Stop();
 }
 
