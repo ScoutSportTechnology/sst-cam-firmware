@@ -62,6 +62,7 @@ auto VisionLivePipeline::Start() -> bool {
             director_.Reset();
             submitted_.clear();
         }
+        detector_failed_ = false;
         callback_gate_ = std::make_shared<CallbackGate>();
         callback_gate_->owner = this;
         detector_.SetResults([gate = callback_gate_](const auto& result) {
@@ -70,7 +71,19 @@ auto VisionLivePipeline::Start() -> bool {
                 gate->owner->OnDetections(result);
             }
         });
-        runner_ = std::make_unique<sst::vision::DetectorRunner>(detector_, true);
+        runner_ = std::make_unique<sst::vision::DetectorRunner>(
+            detector_, true, [this](std::uint64_t pair_id) {
+                {
+                    std::lock_guard lock(mutex_);
+                    const auto rejected = std::find_if(
+                        submitted_.begin(), submitted_.end(),
+                        [pair_id](const auto& entry) { return entry.first == pair_id; });
+                    if (rejected != submitted_.end()) {
+                        submitted_.erase(rejected);
+                    }
+                }
+                detector_failed_ = true;
+            });
         running_ = true;
         worker_ = std::thread([this] { Run(); });
         return true;
@@ -152,6 +165,9 @@ auto VisionLivePipeline::OnDetections(const sst::vision::DetectionSet& result) -
 auto VisionLivePipeline::Run() -> void {
     while (running_) {
         try {
+            if (detector_failed_) {
+                throw std::runtime_error("detector rejected inference");
+            }
             for (int camera = 0; camera < 2; ++camera) {
                 if (capture_.Poll(camera)) {
                     last_sample_[camera] = std::chrono::steady_clock::now();
@@ -242,11 +258,19 @@ auto VisionLivePipeline::Run() -> void {
                 // while this pair still owns both surfaces.
                 runner_->Offer(last_pair_id_, pair,
                                [&] { submitted_.emplace_back(last_pair_id_, pts); });
+                // An accepted inference that never calls back must not grow this queue forever.
+                constexpr std::size_t kMaxOutstandingInferences = 64;
+                if (submitted_.size() > kMaxOutstandingInferences) {
+                    detector_failed_ = true;
+                }
             }
             last_pair_time_ = clock_now;
             stall_since_.reset();
             for (auto& health : health_) {
                 health = sst_cam::CAMERA_HEALTH_OK;
+            }
+            if (detector_failed_) {
+                throw std::runtime_error("detector rejected inference");
             }
             auto final_frame = renderer_.Render(pair, pose);
             if (!final_frame) {

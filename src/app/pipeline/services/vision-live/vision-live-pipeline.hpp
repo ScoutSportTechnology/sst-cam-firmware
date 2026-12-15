@@ -64,6 +64,7 @@ class VisionLivePipeline final : public ILivePipeline {
     std::chrono::steady_clock::time_point last_pair_time_;
     std::optional<std::chrono::steady_clock::time_point> stall_since_;
     std::atomic<bool> running_{false};
+    std::atomic<bool> detector_failed_{false};
     std::array<std::atomic<sst_cam::CameraHealth>, 2> health_{};
     std::thread worker_;
     std::unique_ptr<sst::vision::DetectorRunner> runner_;

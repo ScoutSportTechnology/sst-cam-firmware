@@ -18,7 +18,7 @@
 #      /opt/sst-cam/bin dir, and installs + enables the systemd unit if missing.
 #   1. Resolves a Release by tag (--version) OR by recorded binary digest
 #      (--sha256), defaulting to `latest`.
-#   2. Downloads the `sst_cam_firmware-<tag>-aarch64` asset; fails BEFORE
+#   2. Downloads the `sst_cam_firmware-<tag>-aarch64` asset and both sidecars; fails BEFORE
 #      touching the service on a bad download, non-aarch64 ELF, platform
 #      mismatch, or a sha256 that disagrees with the release notes.
 #   3. No-op if the installed binary already matches (sha256).
@@ -1198,7 +1198,7 @@ resolve_tag_by_sha() {  # <hex> -> echoes tag_name
     || die "failed to list releases"
   printf '%s' "$releases" \
     | jq -r --arg s "$want" \
-        '.[] | select((.body // "") | test("sha256:[[:space:]]*" + $s)) | .tag_name' \
+        '.[] | select((.body // "") | test("sha256:[[:space:]]*" + $s + "[[:space:]]+sst_cam_firmware-")) | .tag_name' \
     | head -n1
 }
 
@@ -1243,7 +1243,8 @@ log "Resolved tag: ${resolved_tag}"
 
 # Recorded digest from the release notes (the verified hand-off contract).
 notes_sha="$(printf '%s' "$release_json" | jq -r '.body // ""' \
-  | sed -nE 's/.*sha256:[[:space:]]*([0-9a-fA-F]{64}).*/\1/p' | head -n1 | tr '[:upper:]' '[:lower:]')"
+  | sed -nE '/sst_cam_firmware-.*-aarch64$/s/.*sha256:[[:space:]]*([0-9a-fA-F]{64}).*/\1/p' \
+  | head -n1 | tr '[:upper:]' '[:lower:]')"
 
 # --- Find the aarch64 asset --------------------------------------------------
 asset_url="$(printf '%s' "$release_json" \
@@ -1272,6 +1273,31 @@ if [ -n "$WANT_SHA" ] && [ "$dl_sha" != "$WANT_SHA" ]; then
 fi
 log "Verified sha256: ${dl_sha}"
 fi  # end release-download vs --binary branch
+
+# Stage the two runtime modules beside the executable. Release notes record a
+# separate digest for each asset; a partial module set is never installable.
+MODULES=(libsst_argus_hardware.so libsst_tensorrt_detector.so)
+for module in "${MODULES[@]}"; do
+  staged="${TMP_DIR}/${module}"
+  if [ -n "$LOCAL_BINARY" ]; then
+    source_dir="$(dirname "$LOCAL_BINARY")"
+    [ -s "${source_dir}/${module}" ] || die "local sidecar missing: ${source_dir}/${module}"
+    cp "${source_dir}/${module}" "$staged" || die "could not stage ${module}"
+  else
+    asset="$module"
+    module_url="$(printf '%s' "$release_json" | jq -r --arg name "$asset" \
+      '.assets[] | select(.name == $name) | .browser_download_url' | head -n1)"
+    [ -n "$module_url" ] || die "release ${resolved_tag} missing ${asset}"
+    module_sha="$(printf '%s' "$release_json" | jq -r --arg name "$asset" \
+      '(.body // "") | split("\n")[] | select(endswith($name)) | capture("sha256: +(?<sha>[0-9a-fA-F]{64})") | .sha' | head -n1 | tr '[:upper:]' '[:lower:]')"
+    [ -n "$module_sha" ] || die "release ${resolved_tag} has no sha256 for ${asset}"
+    curl -fsSL -o "$staged" "$module_url" || die "download failed for ${asset}"
+    [ "$(sha256sum "$staged" | awk '{print $1}')" = "$module_sha" ] \
+      || die "sha256 mismatch for ${asset}"
+  fi
+  [ -s "$staged" ] || die "sidecar is empty: ${module}"
+  case "$(file -b "$staged")" in *ELF*aarch64*) : ;; *) die "invalid aarch64 sidecar: ${module}" ;; esac
+done
 
 # --- Validate it is an aarch64 ELF (still BEFORE touching the service) -------
 # Runs for BOTH paths: a local host-arch (x86_64) build is correctly rejected
@@ -1324,14 +1350,28 @@ STA_SCRIPT
 }
 # --- sta-dhcp-script:end
 
+# A local/release module can have its own dynamic deps not visible to ldd on
+# the executable; check all staged files before stopping the running service.
+check_runtime_libs "$new_bin"
+for module in "${MODULES[@]}"; do
+  check_runtime_libs "${TMP_DIR}/${module}"
+done
+
 # --- Idempotency: skip if already installed and identical --------------------
 STA_IFACE="$(iw dev 2>/dev/null | awk '/Interface/ {print $2; exit}')"
 STA_IFACE="${STA_IFACE:-wlP1p1s0}"
 install_sta_dhcp_script
 if [ -f "$INSTALL_PATH" ]; then
   cur_sum="$(sha256sum "$INSTALL_PATH" | awk '{print $1}')"
-  if [ "$dl_sha" = "$cur_sum" ]; then
-    log "Installed binary already matches ${resolved_tag} (sha256 ${dl_sha}). No-op."
+  modules_match=yes
+  for module in "${MODULES[@]}"; do
+    if [ ! -s "${INSTALL_DIR}/${module}" ] ||
+       ! cmp -s "${TMP_DIR}/${module}" "${INSTALL_DIR}/${module}"; then
+      modules_match=no
+    fi
+  done
+  if [ "$dl_sha" = "$cur_sum" ] && [ "$modules_match" = yes ]; then
+    log "Installed binary and modules already match ${resolved_tag} (sha256 ${dl_sha}). No-op."
     # A matching binary is useless if the unit is down (e.g. a prior crash-loop
     # left it inactive/failed). On a no-op, bring it back up if it isn't active.
     if ! systemctl is-active --quiet "$SERVICE"; then
@@ -1350,9 +1390,6 @@ if [ -f "$INSTALL_PATH" ]; then
   fi
 fi
 
-# --- Preflight: all dynamic deps resolvable BEFORE we touch the service -------
-check_runtime_libs "$new_bin"
-
 # --- Stop the service, swap atomically, keep a backup ------------------------
 service_was_active="no"
 if systemctl is-active --quiet "$SERVICE"; then
@@ -1366,6 +1403,13 @@ if [ -f "$INSTALL_PATH" ]; then
   log "Backing up current binary -> ${BACKUP_PATH}"
   cp -p "$INSTALL_PATH" "$BACKUP_PATH"
 fi
+for module in "${MODULES[@]}"; do
+  if [ -f "${INSTALL_DIR}/${module}" ]; then
+    cp -p "${INSTALL_DIR}/${module}" "${INSTALL_DIR}/${module}.bak"
+  fi
+  install -m 755 "${TMP_DIR}/${module}" "${INSTALL_DIR}/${module}.new"
+  mv -f "${INSTALL_DIR}/${module}.new" "${INSTALL_DIR}/${module}"
+done
 
 log "Installing new binary -> ${INSTALL_PATH}"
 mv -f "$new_bin" "$INSTALL_PATH"
@@ -1378,6 +1422,9 @@ start_failed="no"
 systemctl start "$SERVICE" || start_failed="yes"
 
 if [ "$start_failed" = "no" ] && systemctl is-active --quiet "$SERVICE"; then
+  for module in "${MODULES[@]}"; do
+    rm -f "${INSTALL_DIR}/${module}.bak"
+  done
   log "Update to ${resolved_tag} complete."
   log "Service status: $(systemctl is-active "$SERVICE")"
   log "Logs: journalctl -u ${SERVICE} -f"
@@ -1386,6 +1433,13 @@ fi
 
 # --- Rollback on failure -----------------------------------------------------
 err "${SERVICE} did not become active after update to ${resolved_tag}."
+for module in "${MODULES[@]}"; do
+  if [ -f "${INSTALL_DIR}/${module}.bak" ]; then
+    mv -f "${INSTALL_DIR}/${module}.bak" "${INSTALL_DIR}/${module}"
+  else
+    rm -f "${INSTALL_DIR}/${module}"
+  fi
+done
 if [ -f "$BACKUP_PATH" ]; then
   err "Restoring previous binary from backup ..."
   mv -f "$BACKUP_PATH" "$INSTALL_PATH"
