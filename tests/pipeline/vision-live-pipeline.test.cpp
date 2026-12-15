@@ -74,6 +74,10 @@ class PairHardware : public sst::capture::argus::Hardware {
         timestamps[0].push_back(time);
         timestamps[1].push_back(time + 1'000'000);
     }
+    auto FeedCameraZero(std::uint64_t time) -> void {
+        std::lock_guard lock(mutex);
+        timestamps[0].push_back(time);
+    }
 };
 
 class CollectSink final : public sst::buffer::IFrameSink {
@@ -122,16 +126,30 @@ class PairDetector final : public sst::vision::IDetector {
         return true;
     }
     auto Deliver(std::size_t index) -> void {
-        Results result;
         sst::vision::DetectionSet detections;
         {
             std::lock_guard lock(mutex);
-            result = callback;
             detections = submitted.at(index);
+        }
+        DeliverResult(detections);
+    }
+    auto DeliverResult(const sst::vision::DetectionSet& detections) -> void {
+        Results result;
+        {
+            std::lock_guard lock(mutex);
+            result = callback;
         }
         if (result) {
             result(detections);
         }
+    }
+    [[nodiscard]] auto Submitted(std::size_t index) -> sst::vision::DetectionSet {
+        std::lock_guard lock(mutex);
+        return submitted.at(index);
+    }
+    [[nodiscard]] auto SavedCallback() -> Results {
+        std::lock_guard lock(mutex);
+        return callback;
     }
     auto WaitFor(std::size_t count) -> bool {
         std::unique_lock lock(mutex);
@@ -224,6 +242,111 @@ TEST(VisionLivePipeline, PairedDetectionsSteerBothCamerasAndKeepRecordingClean) 
     EXPECT_EQ(record.captured_at.back().time_since_epoch().count(), now + 11LL * 100'000'000);
     EXPECT_NE(record.first_pixels, stream.first_pixels);
     EXPECT_FALSE(pipeline.IsRunning());
+}
+
+TEST(VisionLivePipeline, RejectsStaleAndOutOfOrderResultsWithoutRegressingOutput) {
+    auto hardware = std::make_shared<PairHardware>();
+    sst::capture::argus::DirectCapture capture(hardware, true);
+    PairDetector detector;
+    sst::vision::RigEstimateGeometry geometry;
+    sst::vision::DomainTracker tracker(geometry);
+    sst::vision::DomainDirector director;
+    sst::adapters::processing::OpenCvPostprocessor postprocessor(
+        {.output_width = 4, .output_height = 2});
+    sst::adapters::processing::CpuVirtualCameraRenderer renderer(postprocessor, 4, 2, CopyCpu);
+    CollectSink record;
+    CollectSink stream;
+    VisionLivePipeline pipeline(capture, detector, tracker, director, renderer, record, stream);
+    ASSERT_TRUE(pipeline.Start());
+    const auto now = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                         std::chrono::steady_clock::now().time_since_epoch())
+                         .count();
+    for (std::uint64_t index = 0; index < 3; ++index) {
+        hardware->Feed(static_cast<std::uint64_t>(now) + index * 100'000'000);
+        ASSERT_TRUE(stream.WaitFor(index + 1));
+        ASSERT_TRUE(detector.WaitFor(index + 1));
+    }
+    const auto latest = detector.Submitted(2);
+    detector.DeliverResult(latest);
+    detector.Deliver(0);
+    detector.Deliver(1);
+    auto forged = latest;
+    forged.pair_id++;
+    forged.detections = {};
+    detector.DeliverResult(forged);
+    forged = latest;
+    forged.sensor_timestamp_ns--;
+    detector.DeliverResult(forged);
+    hardware->Feed(static_cast<std::uint64_t>(now) + 300'000'000);
+    ASSERT_TRUE(stream.WaitFor(4));
+    pipeline.Stop();
+    EXPECT_EQ(record.first_pixels.size(), 4);
+    EXPECT_TRUE(std::is_sorted(record.captured_at.begin(), record.captured_at.end()));
+    EXPECT_EQ(record.captured_at.back().time_since_epoch().count(), now + 300'000'000);
+    EXPECT_EQ(record.first_pixels, stream.first_pixels);
+}
+
+TEST(VisionLivePipeline, ClearsOldDetectionsAfterCaptureDiscontinuity) {
+    auto hardware = std::make_shared<PairHardware>();
+    sst::capture::argus::DirectCapture capture(hardware, true);
+    PairDetector detector;
+    sst::vision::RigEstimateGeometry geometry;
+    sst::vision::DomainTracker tracker(geometry);
+    sst::vision::DomainDirector director;
+    sst::adapters::processing::OpenCvPostprocessor postprocessor(
+        {.output_width = 4, .output_height = 2});
+    sst::adapters::processing::CpuVirtualCameraRenderer renderer(postprocessor, 4, 2, CopyCpu);
+    CollectSink record;
+    CollectSink stream;
+    VisionLivePipeline pipeline(capture, detector, tracker, director, renderer, record, stream);
+    ASSERT_TRUE(pipeline.Start());
+    const auto now = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                         std::chrono::steady_clock::now().time_since_epoch())
+                         .count();
+    hardware->Feed(static_cast<std::uint64_t>(now));
+    ASSERT_TRUE(stream.WaitFor(1));
+    ASSERT_TRUE(detector.WaitFor(1));
+    const auto old_result = detector.Submitted(0);
+    // A camera timestamp rollback resets the pair synchronizer's epoch.
+    hardware->FeedCameraZero(static_cast<std::uint64_t>(now) - 1);
+    hardware->Feed(static_cast<std::uint64_t>(now) + 100'000'000);
+    ASSERT_TRUE(stream.WaitFor(2));
+    detector.DeliverResult(old_result);
+    hardware->Feed(static_cast<std::uint64_t>(now) + 200'000'000);
+    ASSERT_TRUE(stream.WaitFor(3));
+    pipeline.Stop();
+    EXPECT_EQ(record.first_pixels.size(), 3);
+    EXPECT_EQ(record.captured_at.back().time_since_epoch().count(), now + 200'000'000);
+}
+
+TEST(VisionLivePipeline, IgnoresSavedInFlightCallbackAfterStop) {
+    auto hardware = std::make_shared<PairHardware>();
+    sst::capture::argus::DirectCapture capture(hardware, true);
+    PairDetector detector;
+    sst::vision::RigEstimateGeometry geometry;
+    sst::vision::DomainTracker tracker(geometry);
+    sst::vision::DomainDirector director;
+    sst::adapters::processing::OpenCvPostprocessor postprocessor(
+        {.output_width = 4, .output_height = 2});
+    sst::adapters::processing::CpuVirtualCameraRenderer renderer(postprocessor, 4, 2, CopyCpu);
+    CollectSink record;
+    CollectSink stream;
+    VisionLivePipeline pipeline(capture, detector, tracker, director, renderer, record, stream);
+    ASSERT_TRUE(pipeline.Start());
+    const auto now = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                         std::chrono::steady_clock::now().time_since_epoch())
+                         .count();
+    hardware->Feed(static_cast<std::uint64_t>(now));
+    ASSERT_TRUE(stream.WaitFor(1));
+    ASSERT_TRUE(detector.WaitFor(1));
+    const auto callback = detector.SavedCallback();
+    const auto result = detector.Submitted(0);
+    pipeline.Stop();
+    const auto delivered = stream.first_pixels.size();
+    callback(result);
+    pipeline.Stop();
+    EXPECT_FALSE(pipeline.IsRunning());
+    EXPECT_EQ(stream.first_pixels.size(), delivered);
 }
 
 TEST(VisionLivePipeline, FailsSelectedCaptureWithoutFallback) {
