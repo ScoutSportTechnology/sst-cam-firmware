@@ -631,7 +631,7 @@ TEST(VisionLivePipeline, NotifiesSessionWhenCaptureFailsAfterStart) {
 TEST(VisionLivePipeline, FailsSelectedSessionWhenAcceptedResultsNeverArrive) {
     class DropFrame final : public IVirtualCameraRenderer {
        public:
-        auto Render(const FramePair&, const sst::vision::VirtualCameraPose&)
+        auto Render(const FramePair& /*pair*/, const sst::vision::VirtualCameraPose& /*pose*/)
             -> std::optional<sst::capture::Frame> override {
             return std::nullopt;
         }
