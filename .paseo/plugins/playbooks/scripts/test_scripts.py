@@ -12,17 +12,17 @@ SCRIPTS = Path(__file__).parent
 
 
 class ScriptTests(unittest.TestCase):
-    def run_wait(self, runs, paths="tools/vision/runner.py", head="abc", merge="merge-sha"):
+    def run_wait(self, runs, paths="tools/vision/runner.py", head="abc", merge="merge-sha", runs_sha="abc"):
         with tempfile.TemporaryDirectory() as temp:
             fake_gh = Path(temp, "gh")
             fake_gh.write_text("#!/usr/bin/env bash\ncase \"$1 $2\" in\n"
                                "'pr view') if [[ \"$*\" == *potentialMergeCommit* ]]; then echo \"${MERGE_SHA:-merge-sha}\"; else echo \"${HEAD_SHA:-abc}\"; fi;;\n"
                                "'pr diff') echo \"${PATHS:-tools/vision/runner.py}\";;\n"
-                               "'run list') if [[ \"$*\" == *merge-sha* ]]; then echo \"${RUNS:-[]}\"; else echo '[]'; fi;;\nesac\n")
+                               "'run list') if [[ \" $* \" == *\" --commit $RUNS_SHA \"* ]]; then echo \"${RUNS:-[]}\"; else echo '[]'; fi;;\nesac\n")
             fake_gh.chmod(0o755)
             env = dict(os.environ, PATH=f"{temp}:{os.environ['PATH']}",
                        HEAD_SHA=head, PATHS=paths, RUNS=json.dumps(runs),
-                       MERGE_SHA=merge,
+                       MERGE_SHA=merge, RUNS_SHA=runs_sha,
                        PLAYBOOK_INPUT_PR_URL="https://example.test/pull/1",
                        PLAYBOOK_INPUT_SHA="abc", PLAYBOOK_INPUT_BASE="development")
             return subprocess.run([SCRIPTS / "wait-ci.sh"], env=env,
@@ -74,16 +74,23 @@ class ScriptTests(unittest.TestCase):
         result = self.run_wait([], paths="docs/readme.md")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
-    def test_passes_matching_pull_request_merge_run(self):
+    def test_passes_pull_request_run_on_head_sha(self):
+        # GitHub files pull_request runs under the PR head commit (run.head_sha).
         result = self.run_wait([{"workflowName": "ci", "status": "completed",
                                 "conclusion": "success", "databaseId": 1,
                                 "createdAt": "2026-01-01T00:00:00Z"}])
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
-    def test_waits_when_merge_commit_changed(self):
+    def test_ignores_merge_commit_when_finding_run(self):
         result = self.run_wait([{"workflowName": "ci", "status": "completed",
                                 "conclusion": "success", "databaseId": 1,
                                 "createdAt": "2026-01-01T00:00:00Z"}], merge="other-merge")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_waits_when_run_is_only_on_another_commit(self):
+        result = self.run_wait([{"workflowName": "ci", "status": "completed",
+                                "conclusion": "success", "databaseId": 1,
+                                "createdAt": "2026-01-01T00:00:00Z"}], runs_sha="merge-sha")
         self.assertEqual(result.returncode, 75, result.stdout + result.stderr)
 
     def test_rejects_changed_head(self):

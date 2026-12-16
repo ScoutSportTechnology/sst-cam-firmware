@@ -10,9 +10,9 @@ if [ "$base" != main ] && ! printf '%s\n' "$paths" | grep -Eq '^(src|tests|tools
   printf '{"summary":"No CI run expected for docs-only PR"}\n'
   exit 0
 fi
-merge_sha=$(gh pr view "$url" --json potentialMergeCommit --jq '.potentialMergeCommit.oid // empty')
-[ -n "$merge_sha" ] || { echo '{"summary":"Waiting for PR merge commit"}'; exit 75; }
-runs=$(gh run list --commit "$merge_sha" --event pull_request --limit 100 --json workflowName,status,conclusion,databaseId,createdAt)
+# GitHub records pull_request runs under the PR head commit (run.head_sha), not the
+# test merge commit, so look them up by the head SHA verified above.
+runs=$(gh run list --commit "$sha" --event pull_request --limit 100 --json workflowName,status,conclusion,databaseId,createdAt)
 set +e
 out=$(python3 - "$runs" <<'PY'
 import json
