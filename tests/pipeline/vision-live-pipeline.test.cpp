@@ -628,7 +628,20 @@ TEST(VisionLivePipeline, NotifiesSessionWhenCaptureFailsAfterStart) {
     EXPECT_EQ(failures, 1);
 }
 
-TEST(VisionLivePipeline, FailsSelectedSessionWhenAcceptedResultsNeverArrive) {
+TEST(VisionLivePipeline, FailsSessionWhenValidPairsCannotRender) {
+    class ImmediateDetector final : public PairDetector {
+       public:
+        auto Submit(std::uint64_t pair_id, const FramePair& pair) -> bool override {
+            PairDetector::Submit(pair_id, pair);
+            sst::vision::DetectionSet result;
+            {
+                std::lock_guard lock(mutex);
+                result = submitted.back();
+            }
+            DeliverResult(result);
+            return true;
+        }
+    };
     class DropFrame final : public IVirtualCameraRenderer {
        public:
         auto Render(const FramePair& /*pair*/, const sst::vision::VirtualCameraPose& /*pose*/)
@@ -638,10 +651,55 @@ TEST(VisionLivePipeline, FailsSelectedSessionWhenAcceptedResultsNeverArrive) {
     } renderer;
     auto hardware = std::make_shared<PairHardware>();
     sst::capture::argus::DirectCapture capture(hardware, true);
+    ImmediateDetector detector;
+    sst::vision::RigEstimateGeometry geometry;
+    sst::vision::DomainTracker tracker(geometry);
+    sst::vision::DomainDirector director;
+    CollectSink record;
+    CollectSink stream;
+    std::mutex mutex;
+    std::condition_variable failure;
+    bool failed = false;
+    VisionLivePipeline pipeline(
+        capture, detector, tracker, director, renderer, record, stream, nullptr,
+        [&] {
+            std::lock_guard lock(mutex);
+            failed = true;
+            failure.notify_one();
+        },
+        300ms);
+    ASSERT_TRUE(pipeline.Start());
+    const auto deadline = std::chrono::steady_clock::now() + 2s;
+    while (pipeline.IsRunning() && std::chrono::steady_clock::now() < deadline) {
+        const auto now = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                             std::chrono::steady_clock::now().time_since_epoch())
+                             .count();
+        hardware->Feed(static_cast<std::uint64_t>(now));
+        std::this_thread::sleep_for(70ms);
+    }
+    ASSERT_TRUE(detector.WaitFor(3));
+    {
+        std::unique_lock lock(mutex);
+        EXPECT_TRUE(failure.wait_for(lock, 2s, [&] { return failed; }));
+    }
+    EXPECT_FALSE(pipeline.IsRunning());
+    EXPECT_EQ(pipeline.CameraHealth(0), sst_cam::CAMERA_HEALTH_DOWN);
+    EXPECT_EQ(pipeline.CameraHealth(1), sst_cam::CAMERA_HEALTH_DOWN);
+    EXPECT_TRUE(record.first_pixels.empty());
+    EXPECT_TRUE(stream.first_pixels.empty());
+    pipeline.Stop();
+}
+
+TEST(VisionLivePipeline, FailsSelectedSessionWhenAcceptedResultsNeverArrive) {
+    auto hardware = std::make_shared<PairHardware>();
+    sst::capture::argus::DirectCapture capture(hardware, true);
     PairDetector detector;
     sst::vision::RigEstimateGeometry geometry;
     sst::vision::DomainTracker tracker(geometry);
     sst::vision::DomainDirector director;
+    sst::adapters::processing::OpenCvPostprocessor postprocessor(
+        {.output_width = 4, .output_height = 2});
+    sst::adapters::processing::CpuVirtualCameraRenderer renderer(postprocessor, 4, 2, CopyCpu);
     CollectSink record;
     CollectSink stream;
     std::mutex mutex;

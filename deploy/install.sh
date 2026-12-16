@@ -18,7 +18,7 @@
 #      /opt/sst-cam/bin dir, and installs + enables the systemd unit if missing.
 #   1. Resolves a Release by tag (--version) OR by recorded binary digest
 #      (--sha256), defaulting to `latest`.
-#   2. Downloads the `sst_cam_firmware-<tag>-aarch64` asset and both sidecars; fails BEFORE
+#   2. Downloads the `sst_cam_firmware-<tag>-aarch64` asset and any complete sidecar set; fails BEFORE
 #      touching the service on a bad download, non-aarch64 ELF, platform
 #      mismatch, or a sha256 that disagrees with the release notes.
 #   3. No-op if the installed binary already matches (sha256).
@@ -1274,9 +1274,28 @@ fi
 log "Verified sha256: ${dl_sha}"
 fi  # end release-download vs --binary branch
 
-# Stage the two runtime modules beside the executable. Release notes record a
-# separate digest for each asset; a partial module set is never installable.
-MODULES=(libsst_argus_hardware.so libsst_tensorrt_detector.so)
+# --- release-sidecars:begin
+# Old release tags predate the optional hybrid modules. An incomplete new
+# release is not installable; local builds always require both sidecars.
+select_release_sidecars() {
+  MODULES=(libsst_argus_hardware.so libsst_tensorrt_detector.so)
+  if [ -n "$LOCAL_BINARY" ]; then return; fi
+  local found=0 module
+  for module in "${MODULES[@]}"; do
+    if jq -e --arg name "$module" '.assets[] | select(.name == $name)' <<<"$release_json" >/dev/null; then
+      found=$((found + 1))
+    fi
+  done
+  if [ "$found" -eq 0 ]; then
+    MODULES=()
+  elif [ "$found" -ne "${#MODULES[@]}" ]; then
+    die "release ${resolved_tag} has an incomplete hybrid sidecar set"
+  fi
+}
+# --- release-sidecars:end
+select_release_sidecars
+# Stage available runtime modules beside the executable. Release notes record
+# separate digests for new assets; a partial module set is never installable.
 for module in "${MODULES[@]}"; do
   staged="${TMP_DIR}/${module}"
   if [ -n "$LOCAL_BINARY" ]; then

@@ -256,7 +256,8 @@ auto RunFirmware(const sigset_t& mask) -> int {
 
     sst::adapters::raw_capture::FilesystemRawCaptureSink raw_capture_sink(
         cfg.storage.video.value_or(sst::paths::kVideoRootFallback), /*camera_count=*/2);
-    sst::raw_capture::ProxyOwners proxy_owners(raw_capture_sink);
+    // Hybrid has no raw camera tap; do not open empty training-proxy files.
+    sst::raw_capture::ProxyOwners proxy_owners(raw_capture_sink, !hybrid_fuse);
 
     static sst::decision::ManualCameraState manual_camera_state;
     sst::streaming::PreviewLayoutState preview_layout_state;

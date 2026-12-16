@@ -50,6 +50,7 @@ auto VisionLivePipeline::Start() -> bool {
         last_sample_.fill(std::chrono::steady_clock::now());
         last_pair_time_ = last_sample_[0];
         stall_since_.reset();
+        consecutive_render_failures_ = 0;
         for (auto& health : health_) {
             health = sst_cam::CAMERA_HEALTH_UNKNOWN;
         }
@@ -274,8 +275,16 @@ auto VisionLivePipeline::Run() -> void {
             }
             auto final_frame = renderer_.Render(pair, pose);
             if (!final_frame) {
+                constexpr int kMaxConsecutiveRenderFailures = 4;
+                if (++consecutive_render_failures_ >= kMaxConsecutiveRenderFailures) {
+                    throw std::runtime_error("camera pair could not be rendered");
+                }
+                for (auto& health : health_) {
+                    health = sst_cam::CAMERA_HEALTH_RECOVERING;
+                }
                 continue;
             }
+            consecutive_render_failures_ = 0;
             record_sink_.Push(*final_frame);
             auto stream_frame = *final_frame;
             if (overlay_source_ != nullptr) {

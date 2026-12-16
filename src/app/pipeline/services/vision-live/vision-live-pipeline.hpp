@@ -63,6 +63,7 @@ class VisionLivePipeline final : public ILivePipeline {
     std::array<std::chrono::steady_clock::time_point, 2> last_sample_{};
     std::chrono::steady_clock::time_point last_pair_time_;
     std::optional<std::chrono::steady_clock::time_point> stall_since_;
+    int consecutive_render_failures_{0};
     std::atomic<bool> running_{false};
     std::atomic<bool> detector_failed_{false};
     std::array<std::atomic<sst_cam::CameraHealth>, 2> health_{};

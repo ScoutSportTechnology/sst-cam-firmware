@@ -220,6 +220,29 @@ TEST(StreamingHandlerTest, StreamOnlyStartsProxyAndSurvivesReconnect) {
     EXPECT_EQ(sink.stops, 1);
 }
 
+TEST(StreamingHandlerTest, HybridStreamsWithoutOpeningEmptyRawProxy) {
+    constexpr auto kMatch = "01234567-89ab-4cde-8fab-0123456789ab";
+    Cleanup cleanup;
+    sst::session::SessionManager session(cleanup);
+    ASSERT_TRUE(session.OnConnect());
+    ASSERT_TRUE(session.OnWifiReady());
+    sst::session::SessionConfig config;
+    config.match_uuid = kMatch;
+    const sst::test::TempDir dir("streaming");
+    config.video_output_path = (dir.path() / kMatch / (std::string(kMatch) + ".mp4")).string();
+    ASSERT_TRUE(session.ApplySessionConfig(config));
+    ProxySink sink;
+    sst::raw_capture::ProxyOwners owners(sink, false);
+    FakeStreaming streaming;
+    StreamingHandler handler(streaming, nullptr, &session, {}, &owners);
+
+    EXPECT_EQ(handler.Handle(StartCmd("rtmp://ingest/live/key")).status(), sst_cam::OK);
+    EXPECT_TRUE(streaming.active);
+    EXPECT_EQ(sink.starts, 0);
+    EXPECT_EQ(handler.Handle(StopCmd()).status(), sst_cam::OK);
+    EXPECT_EQ(sink.stops, 0);
+}
+
 TEST(StreamingHandlerTest, SessionEndDuringStreamStartDoesNotLeakProxy) {
     constexpr auto kMatch = "01234567-89ab-4cde-8fab-0123456789ab";
     Cleanup cleanup;

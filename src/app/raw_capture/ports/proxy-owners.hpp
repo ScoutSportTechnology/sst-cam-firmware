@@ -15,11 +15,17 @@ class ProxyOwners {
    public:
     enum class Owner : std::uint8_t { kRecording, kStreaming };
 
-    explicit ProxyOwners(IRawCaptureSink& sink) : sink_(sink) {}
+    explicit ProxyOwners(IRawCaptureSink& sink, bool enabled = true)
+        : sink_(sink), enabled_(enabled) {}
+
+    [[nodiscard]] auto Enabled() const -> bool { return enabled_; }
 
     auto Start(Owner owner, const std::string& match_uuid,
                const std::filesystem::path& video_output_path) -> bool {
         std::lock_guard lock(mtx_);
+        if (!enabled_) {
+            return false;
+        }
         const auto dir =
             video_output_path.has_extension() ? video_output_path.parent_path() : video_output_path;
         const auto match_dir = dir.has_filename() ? dir : dir.parent_path();
@@ -81,6 +87,7 @@ class ProxyOwners {
     }
 
     IRawCaptureSink& sink_;
+    const bool enabled_;
     std::mutex mtx_;
     bool recording_{false};
     bool streaming_{false};
