@@ -1,6 +1,5 @@
 title: Chore
 description: "Maintenance with no new behaviour: evidence, implement and review, docs and record, then PR, CI and auto-merge."
-concurrency: 2
 inputs:
   goal: { type: string, required: true }
   scope: { type: string, required: true }
