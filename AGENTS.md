@@ -354,12 +354,12 @@ Built and working:
 - [x] **Pipeline orchestration** — default `PipelineOrchestrator` runs both GStreamer cameras with manual choice, and selectable `VisionLivePipeline` runs paired direct capture through detector, tracker, director and pose-driven CPU render into the same record/stream sinks. The latter remains offline-verified only.
 - [x] **Storage** — `RecordingService` (`src/app/storage/services/recording_service/`) + GStreamer continuous recorder write MP4s to disk; `DownloadServer` enumerates them and mints TTL download tokens.
 - [x] **Streaming** — `StreamingService` (`src/app/streaming/services/streaming_service/`) fans out to an RTSP app-stream server + RTMP streamer (`src/adapters/streaming/`). RTSP `StartAppStream` is started by `WifiDirectHandler::HandleStart` when the WiFi-Direct group forms (the server listens; the x264 encode is instantiated lazily per connected viewer via `media-configure`, so idle costs no encode) and torn down by `SessionCleanup`.
-- [x] **Overlay** — `OverlayHandler`, cairo renderer, GStreamer compositor, proto→domain mapper (`src/{domain,app,adapters}/overlay/`). Built but **not yet wired into the final-frame production path**.
+- [x] **Overlay** — `OverlayHandler`, cairo renderer, GStreamer compositor, proto→domain mapper (`src/{domain,app,adapters}/overlay/`). The live pipeline composites available overlay frames on the streaming branch, not the clean recording branch.
+- [x] **Decision / framing** — `ManualDecision` handles manual camera selection; `DomainDirector` produces `VirtualCameraPose` and `CpuVirtualCameraRenderer` selects/clamps a source crop in hybrid mode.
+- [x] **AI / tracking foundation** — `IDetector` has TensorRT RF-DETR, replay and synthetic adapters; `DomainTracker` wraps the existing geometry, dedupe and tracking pipeline. Detector accuracy and engine provisioning still need polish.
 
 Not started:
 
-- [x] **Decision / framing** — `ManualDecision` handles manual camera selection; `DomainDirector` produces `VirtualCameraPose` and `CpuVirtualCameraRenderer` selects/clamps a source crop in hybrid mode.
-- [x] **AI / tracking foundation** — `IDetector` has TensorRT RF-DETR, replay and synthetic adapters; `DomainTracker` wraps the existing geometry, dedupe and tracking pipeline. Detector accuracy and engine provisioning still need polish.
 - [ ] **Physics** — ball trajectory estimation beyond the existing approximate panorama projection.
 - [ ] **Microphone** — MAX4466 dual-mic integration.
 

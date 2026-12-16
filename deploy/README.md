@@ -1,7 +1,12 @@
 # Deploying sst-cam-firmware to a Jetson
 
-Each GitHub Release carries the cross-built binary
-`sst_cam_firmware-<tag>-aarch64` (JetPack 7.2 / L4T r39.2). The installer
+Each new GitHub Release carries the cross-built binary
+`sst_cam_firmware-<tag>-aarch64` (JetPack 7.2 / L4T r39.2) and the
+`libsst_argus_hardware.so` and `libsst_tensorrt_detector.so` runtime modules.
+Their individual SHA-256 lines are recorded in the release notes. Older releases
+without either module remain installable; a release with only one module or
+missing/mismatched module digests is rejected before stopping the service. The
+installer
 (`deploy/install.sh`) lives only here in the repo — the single source of truth —
 and is run straight from the repo at the tag you're installing (the exact command
 is printed in every release's notes). A release is either a **beta**
@@ -35,14 +40,18 @@ ssh -t user@jetson "sudo bash /tmp/install.sh --binary /tmp/sst_cam_firmware-aar
 `--binary <path>` skips the GitHub release resolve/download entirely and feeds the
 local file through the **same** path as a real install: the aarch64-ELF guard (an
 accidental x86_64 host build is rejected), the JetPack-platform guard, the atomic
-swap with backup, and rollback-on-failure. `--version` is ignored; `--sha256`, if
-given, is checked against the local file. Requires `ssh`/`scp` on the host and
-key-based access to the device.
+swap with backup, and rollback-on-failure. Both module files must be in the same
+directory as the local binary; the installer checks and installs them beside the
+executable. `--version` is ignored; `--sha256`, if given, is checked against the
+local binary. Requires `ssh`/`scp` on the host and key-based access to the device.
 
-The default `manual` mode remains GStreamer-backed. Selecting `hybrid_fuse` in
-`device.json` requires a provisioned `SST_DETECTOR_ENGINE`; the installer places
-both checked sidecars beside the executable. Offline module-load checks do not
-validate a TensorRT engine or camera hardware.
+The default `manual` mode remains GStreamer-backed. Set
+`"pipeline_mode": "hybrid_fuse"` in `/etc/sst/cam/config/device.json` and provide
+an explicit `SST_DETECTOR_ENGINE` path in the firmware service environment to
+select paired Argus capture and TensorRT inference. The installer places both checked sidecars
+beside the executable but does not provide the engine. An absent/unloadable engine
+fails startup rather than falling back to manual. Offline module-load checks do
+not validate a TensorRT engine or camera hardware.
 For an operator-only 10-minute dual-camera diagnostic, stop the service
 (to release both sensors) and run the following manually:
 

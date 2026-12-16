@@ -15,9 +15,9 @@ System-wide arc — this repo's slice marked per phase. Module-level detail in
 | ----- | ----- | --------------- |
 | 1 | **Contract & scaffolding** — wire spec, dev container, hardware bring-up | ✅ done |
 | 2 | **Connect & control** — BLE/WiFi modules, command handling, telemetry | ✅ done |
-| 3 | **Capture & transfer** — dual-camera capture, buffers, recording, preview | 🚧 capture + buffer + processing + orchestration + storage + streaming + overlay built (single-cam, software-encode + dual-cam + decision seam + raw capture = hardware-demo work) |
-| 4 | **Intelligence** — AI tracking, physics, camera/crop decision | ⬜ not started |
-| 5 | **Broadcast** — overlays, streaming output | ⬜ not started |
+| 3 | **Capture & transfer** — dual-camera capture, buffers, recording, preview | 🚧 default manual GStreamer path and selectable paired direct-capture path wired; hardware validation remains |
+| 4 | **Intelligence** — AI tracking, physics, camera/crop decision | 🚧 detector/tracker/director wired in `hybrid_fuse`; calibration, detector polish and ball trajectory remain |
+| 5 | **Broadcast** — overlays, streaming output | 🚧 streaming and overlay adapters built; live integration remains under validation |
 
 ---
 
@@ -68,7 +68,7 @@ The Python implementation is deprecated and no longer maintained.
 
 ## Pipeline
 
-End-to-end intended flow:
+Long-term intended flow (the current selectable paths are described below):
 
 ```text
        per-camera (×2)                                       shared            chosen frame only        parallel        outputs
@@ -88,15 +88,9 @@ cam 1 ─► capture ─► preprocess ─► materialize ─► buf ─►│  
                                                        └───────────────┘   └──────────────────┘   └─────────────┘
 ```
 
-- **Capture** runs one GStreamer pipeline per IMX477. The appsink is capped at 5 in-flight buffers.
-- **Preprocess** turns raw NV12 into a `FrameBundle{ source_frame, ai_frame }`. Grayscale / Binary AI modes touch only the Y plane — no color conversion on the hot path.
-- **Materialize** deep-copies the source out of the GstBuffer right before the bundle enters the per-camera buffer, so nothing downstream pins the appsink.
-- **AI / tracking** runs per camera and produces detections (field, ball, eventually players).
-- **Physics** consumes both cameras' detections and computes trajectory / world-coordinate state.
-- **Decision** picks which camera's frame + a crop / zoom rect, then hands them to postprocess.
-- **Postprocess** runs once, on the chosen frame only — NV12→BGR, crop, resize, format-convert. Pushes into the final buffer.
-- **Overlay** runs in parallel (banner, scoreboard, event info from user/app state).
-- **Storage** and **streaming** each consume the final buffer independently and composite the overlay on top if the user enabled it. Either can be on or off.
+The default `manual` path runs both GStreamer camera chains, preprocesses and materializes frames, and uses `ManualDecision` plus OpenCV postprocessing. It retains manual camera selection, side-by-side preview and dual-camera raw proxies. The selectable `hybrid_fuse` path pairs direct Argus captures, submits them to the TensorRT detector, feeds geometry/fusion/tracking through `ITracker`/`DomainTracker`, gets a pose through `IDirector`/`DomainDirector`, then uses `IVirtualCameraRenderer`/`CpuVirtualCameraRenderer` to crop the selected camera into the existing recording and streaming sinks. Both paths implement `ILivePipeline` for health and thumbnails; recording stays clean while streaming can receive an overlay. Hybrid does not produce raw training proxies or accept manual camera/layout commands.
+
+Select `hybrid_fuse` by setting `"pipeline_mode": "hybrid_fuse"` in `/etc/sst/cam/config/device.json` and provisioning an explicit `SST_DETECTOR_ENGINE` path for the firmware service. Omitting `pipeline_mode` or setting `"manual"` preserves the legacy path; any other value is rejected. Missing or unloadable detector engines do not fall back to manual capture. Hybrid uses approximate, uncalibrated rig geometry and CPU rendering: offline tests do not establish live Jetson throughput or seam quality. Ball-trajectory physics, a look-ahead delay ring and GPU panorama rendering are not present. See [the deployment guide](deploy/README.md) for sidecar packaging.
 
 ---
 
@@ -109,16 +103,16 @@ Built and working:
 - [x] **Buffer** — `LatestOnlySlot`, `DropOldestRing`, plus a `MaterializeFrame` helper so producers can release the GstBuffer the moment a frame enters a downstream buffer
 - [x] **Network / control** — WiFi and Bluetooth BLE modules
 - [x] **Processing** — `IPreprocessor` / `IPostprocessor` ports + OpenCV adapter (Grayscale / Binary / RGB AI modes; crop + resize + format-convert post)
-- [x] **Pipeline orchestration** — `PipelineOrchestrator` wires capture → preprocess → materialize → buffer → postprocess → fan-out (two worker threads). Single-camera + inline full-frame crop today; the dual-camera + `IDecision` seam is the hardware-demo work
+- [x] **Pipeline orchestration** — `PipelineOrchestrator` runs default manual dual-camera capture; `VisionLivePipeline` runs selectable paired capture through detector, tracker, director and CPU pose rendering into the existing sinks (offline-verified, not HIL-validated)
 - [x] **Storage** — `RecordingService` + GStreamer recorder write MP4s; `DownloadServer` enumerates them and mints TTL tokens
-- [x] **Streaming** — `StreamingService` fans out to RTSP app-stream + RTMP adapters (RTSP not yet started in production)
-- [x] **Overlay** — cairo renderer + GStreamer compositor + proto→domain mapper, built but not yet wired into the final-frame path
+- [x] **Streaming** — `StreamingService` fans out to RTSP app-stream + RTMP adapters
+- [x] **Overlay** — cairo renderer + GStreamer compositor + proto→domain mapper; available overlays are composited on the stream branch, recording remains clean
+- [x] **Decision / framing** — `ManualDecision` selects the manual view; `DomainDirector` produces a hybrid pose and the CPU renderer selects its source crop
+- [x] **AI / tracking foundation** — TensorRT detector and tracker/geometry/fusion adapters are wired; engine provisioning and model accuracy still need work
 
 Not started:
 
-- [ ] **Decision** — picks which camera's frame + crop / zoom rect; hands off to postprocess (hardware demo adds a static cam-0 `StaticDecision` behind the `IDecision` port)
-- [ ] **AI / tracking** — TensorRT model + adapter; field and ball first, players + jersey numbers later. One inference per camera
-- [ ] **Physics** — ball trajectory / world-coordinate projection from both cameras' detections
+- [ ] **Physics** — ball trajectory estimation beyond approximate panorama projection
 - [ ] **Microphone** — MAX4466 dual-mic integration
 
 > No database module exists (no SQLite, no `db/`); recordings are filesystem-enumerated. The Orin Nano has no NVENC — encode is software `x264enc` (see AGENTS.md).
