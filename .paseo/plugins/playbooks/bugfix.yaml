@@ -1,6 +1,5 @@
 title: Bugfix
 description: Evidence, a failing test that proves the bug, implement and review, UI gate, docs and record, then PR, CI and auto-merge.
-concurrency: 2
 inputs:
   goal: { type: string, required: true }
   scope: { type: string, required: true }
