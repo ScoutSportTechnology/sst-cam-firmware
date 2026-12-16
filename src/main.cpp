@@ -624,7 +624,7 @@ auto RunFirmware(const sigset_t& mask) -> int {
             const auto ethernet = sst::adapters::control::DetectWiredIface();
             const auto gpu = sst::adapters::control::GpuAvailable();
             const auto cameras =
-                live_pipeline->IsRunning()
+                (hybrid_fuse || live_pipeline->IsRunning())
                     ? sst::adapters::control::CameraStatuses{live_pipeline->CameraHealth(0)
                                                                  .value_or(
                                                                      sst_cam::CAMERA_HEALTH_DOWN),
@@ -650,7 +650,8 @@ auto RunFirmware(const sigset_t& mask) -> int {
              },
          .network = [&] { return network_started; },
          .http = [&] { return http_download_server.Start(); },
-         .pipeline = [&] { return live_pipeline->Start(); }});
+         .pipeline = [&] { return live_pipeline->Start(); },
+         .require_healthy_cameras = !hybrid_fuse});
     live_startup = &startup;
     startup.Poll();
     auto log_components = [&] {

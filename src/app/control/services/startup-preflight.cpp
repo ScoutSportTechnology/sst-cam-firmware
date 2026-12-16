@@ -20,8 +20,8 @@ auto StartupPreflight::Poll() -> void {
         http_up_ = actions_.http();
     }
     if (!pipeline_up_ && latest.gpu == sst_cam::COMPONENT_STATUS_OK &&
-        latest.camera0 == sst_cam::CAMERA_HEALTH_OK &&
-        latest.camera1 == sst_cam::CAMERA_HEALTH_OK) {
+        (!actions_.require_healthy_cameras || (latest.camera0 == sst_cam::CAMERA_HEALTH_OK &&
+                                               latest.camera1 == sst_cam::CAMERA_HEALTH_OK))) {
         pipeline_up_ = actions_.pipeline();
         if (!pipeline_up_) {
             latest.camera0 = sst_cam::CAMERA_HEALTH_DOWN;
