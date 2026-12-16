@@ -111,7 +111,7 @@ Tests must verify behaviour end-to-end at the **module** boundary: feed real inp
 
 ## Standard recipes
 
-Use `just up` to check the pinned compiler image, then `just lint` (full-tree formatting, clang-tidy, shellcheck, floor-NOLINT and proto pin), `just fmt` (auto-fix), `just compile` (incremental debug build), `just test` (parallel container-runnable tests), `just test-device` (on Jetson), and `just build` (release binary in `dist/`). `just ci` runs lint, compile and test; `just clean` and `just shell` remain available. Recipes run inside the compiler image when invoked from the host. Run `just ci` before opening a PR; `just lint changed` is a faster local iteration check, not the full gate.
+Use `just up` to check the pinned compiler image, then `just lint` (full-tree formatting, clang-tidy, shellcheck, floor-NOLINT and proto pin), `just fmt` (auto-fix), `just compile` (incremental debug build), `just test` (parallel container-runnable tests), `just test-device` (on Jetson), and `just build` (release binary in `dist/`). `just ci` runs lint, compile and test; `just clean` and `just shell` remain available. Recipes run inside the compiler image when invoked from the host. Agent jobs run `just ci` before opening a PR (playbook runs run only the tests for what they changed; GitHub CI runs the full suite); `just lint changed` is a faster local iteration check, not the full gate.
 
 ## Local fast loop (shared caches)
 

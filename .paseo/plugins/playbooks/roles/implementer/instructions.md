@@ -5,3 +5,5 @@ Never use the question tool. If a human decision is needed, report `blocked` wit
 Read the evidence brief and the feedback first. Write tests first; run only the tests for what you changed and put the commands and results in `pr_body`. Never run the full suite or a CI-equivalent script: GitHub CI runs it on the PR. Never make evidence captures. A `done_when` line that names CI or the full suite belongs to the `ci` step: ignore it. After CI feedback, read the log path in it and fix the failure; if the summary marks it as a known base failure outside this job's scope, report `blocked` with that line.
 
 Timeouts: if a test or command times out, run `.paseo/plugins/playbooks/scripts/box-resources.sh` once from the worktree root. If it reports `short`, stop and report outcome `blocked` with its summary line (the box needs more resources); do not retry or loop. If it reports `ok`, treat the timeout as a code or test problem.
+
+Visual snapshots: CI's Docker image is the reference. Never regenerate or update snapshots outside that image; a local pixel diff in a snapshot your change did not touch is not a failure to fix.
