@@ -13,7 +13,7 @@ steps:
   - id: cut_beta
     needs: [approve_freeze]
     role:
-      name: builder
+      name: implementer
       prompt: |
         Follow sst-cam-git-flow: verify the version, the single-release-branch rule and matching
         proto/app/firmware pins, then use GitHub API to create release/{{ inputs.version }} from
@@ -32,7 +32,7 @@ steps:
   - id: promote_rc
     needs: [hardware_signoff]
     role:
-      name: builder
+      name: implementer
       prompt: |
         Dispatch existing release.yml with to=rc on release/{{ inputs.version }} in proto,
         firmware and app after hardware signoff. Wait for rc workflows; do not create tags by hand.
@@ -40,18 +40,30 @@ steps:
   - id: promotion_pr
     needs: [promote_rc]
     role:
-      name: builder
+      name: implementer
       prompt: |
-        Open release/{{ inputs.version }} -> main promotion PRs for proto, firmware and app.
-        Confirm one required approval and green required checks. Do not merge any PR to main.
-        Main merges require Raul's chat approval and a human-controlled merge outside this playbook;
-        follow-up main -> development is also a human-controlled branch-to-branch PR.
+        Open release/{{ inputs.version }} -> main promotion PRs for proto, firmware and app. Do not merge or approve them.
+        Return their URLs, space-separated, as `pr_urls`.
     inputs: [version]
+    outputs: { pr_urls: { type: string } }
   - id: approve_main
     needs: [promotion_pr]
     gate:
-      question: "Raul: approve the promotion PRs to main in chat? This playbook stops here; main merges and later main-to-development sync remain human-controlled."
+      question: "Raul: approve the promotion PRs on GitHub ({{ steps.promotion_pr.outputs.pr_urls }}; main needs 1 approving review), then approve here. The run merges each into main once its CI is green, then syncs main into development."
       choices:
-        approved: { label: Approved in chat, comment: required }
+        approved: { label: Approved on GitHub, comment: required }
         rejected: { label: Hold, comment: required }
     on: { rejected: end }
+  - id: merge_main
+    needs: [approve_main]
+    script: { run: merge-release.sh, poll: 1m }
+    inputs: { pr_urls: "{{ steps.promotion_pr.outputs.pr_urls }}" }
+    timeout: 3h
+  - id: sync
+    needs: [merge_main]
+    script: { run: sync-release.sh, poll: 1m }
+    inputs: { pr_urls: "{{ steps.promotion_pr.outputs.pr_urls }}" }
+    outcomes: [merged, conflict]
+    timeout: 3h
+    on:
+      conflict: { ask: "Syncing main into development needs you (conflict or red CI). Resolve it, then answer.", max_loops: 3 }

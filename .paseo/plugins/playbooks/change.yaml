@@ -1,48 +1,49 @@
-title: Change loop
+title: Change
+description: Core loop. Implement, review, and go back to implement on findings. No full suite here; GitHub CI runs it on the PR.
 hidden: true
 inputs:
   goal: { type: string, required: true }
   scope: { type: string, required: true }
   done_when: { type: string, required: true }
   area: { type: string, default: all }
+  brief_path: { type: string, default: none }
   plan_path: { type: string, default: none }
   base: { type: string, default: development }
 outputs:
   pr_body: { type: string }
 steps:
-  - id: build
+  - id: implement
     role:
-      name: builder
+      name: implementer
       prompt: |
         Worktree: {{ worktree }}
         Goal: {{ inputs.goal }}
         Scope: {{ inputs.scope }}
         Done when: {{ inputs.done_when }}
-        Plan: {{ inputs.plan_path }}
+        Area: {{ inputs.area }}
         Base: {{ inputs.base }}
+        Evidence brief: {{ inputs.brief_path }}; approved plan: {{ inputs.plan_path }}
         Round: {{ loop }}. After round 0, fix exactly what the feedback says.
       completion: { auto: [success] }
-    inputs: [goal, scope, done_when, plan_path, base]
+    inputs: [goal, scope, done_when, area, brief_path, plan_path, base]
     outputs: { pr_body: { type: string } }
     outcomes: [success, blocked]
     on:
-      blocked: { ask: "The builder needs your decision.", goto: build, max_loops: 5 }
-  - id: checks
-    needs: [build]
-    script: { run: checks.sh }
-    inputs: [area, base]
-    timeout: 1h
-    on:
-      failure: { goto: build, max_loops: 3 }
+      blocked: { ask: "The implementer needs your decision.", max_loops: 5 }
   - id: review
-    needs: [checks]
+    needs: [implement]
     role:
       name: reviewer
       prompt: |
-        Review {{ worktree }} against {{ inputs.base }} for the accepted goal: {{ inputs.goal }}.
-        Scope: {{ inputs.scope }}. Done when: {{ inputs.done_when }}.
+        Review {{ worktree }} against this job.
+        Goal: {{ inputs.goal }}
+        Scope: {{ inputs.scope }}
+        Done when: {{ inputs.done_when }}
+        Area: {{ inputs.area }}
+        Base: {{ inputs.base }}
+        Evidence brief: {{ inputs.brief_path }}
       completion: { auto: [ok] }
-    inputs: [goal, scope, done_when, base]
+    inputs: [goal, scope, done_when, area, brief_path, base]
     outcomes: [ok, changes_requested]
     on:
-      changes_requested: { goto: build, max_loops: 3 }
+      changes_requested: { goto: implement, max_loops: 3 }
