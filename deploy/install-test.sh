@@ -467,8 +467,10 @@ if [ -s "$SIDECAR_SANDBOX/stage.sh" ] && command -v jq >/dev/null; then
   else
     bad 'sidecar staging and verification must precede service stop'
   fi
+elif [ ! -s "$SIDECAR_SANDBOX/stage.sh" ]; then
+  bad 'installer sidecar staging block not found'
 else
-  bad 'installer sidecar staging block not found (or jq unavailable)'
+  printf '  SKIP: sidecar release staging requires jq (run this test on the host)\n'
 fi
 
 BOOT_SANDBOX="$(mktemp -d)"
