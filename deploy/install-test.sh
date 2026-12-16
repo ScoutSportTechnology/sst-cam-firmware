@@ -396,11 +396,13 @@ if [ -s "$SIDECAR_SANDBOX/stage.sh" ] && command -v jq >/dev/null; then
   detector_sha="$(sha256sum "$SIDECAR_SANDBOX/libsst_tensorrt_detector.so" | awk '{print $1}')"
   release_body="$(printf 'sha256: %064d  sst_cam_firmware-v0.1.0-aarch64\nsha256: %s  libsst_argus_hardware.so\nsha256: %s  libsst_tensorrt_detector.so\n' 0 "$argus_sha" "$detector_sha")"
   release_fixture="$(jq -n --arg body "$release_body" --arg dir "$SIDECAR_SANDBOX" '{tag_name:"v0.1.0",body:$body,assets:[{name:"sst_cam_firmware-v0.1.0-aarch64",browser_download_url:($dir + "/binary")},{name:"libsst_argus_hardware.so",browser_download_url:($dir + "/libsst_argus_hardware.so")},{name:"libsst_tensorrt_detector.so",browser_download_url:($dir + "/libsst_tensorrt_detector.so")}]}')"
-  for corrupt in none argus detector; do
+  for corrupt in none argus detector missing-argus missing-detector; do
     fixture="$release_fixture"
     case "$corrupt" in
       argus) fixture="${fixture//$argus_sha/$(printf '%064d' 1)}" ;;
       detector) fixture="${fixture//$detector_sha/$(printf '%064d' 1)}" ;;
+      missing-argus) fixture="${fixture//$argus_sha/}" ;;
+      missing-detector) fixture="${fixture//$detector_sha/}" ;;
     esac
     stopped="$SIDECAR_SANDBOX/stopped-$corrupt"
     rc=0
@@ -441,8 +443,11 @@ if [ -s "$SIDECAR_SANDBOX/stage.sh" ] && command -v jq >/dev/null; then
   # requiring either sidecar or a sidecar digest.
   rc=0
   (
+    # shellcheck disable=SC2034
     LOCAL_BINARY=""
+    # shellcheck disable=SC2034
     resolved_tag=v0.0.1
+    # shellcheck disable=SC2034
     release_json='{"tag_name":"v0.0.1","body":"","assets":[{"name":"sst_cam_firmware-v0.0.1-aarch64","browser_download_url":"https://example.invalid/binary"}]}'
     TMP_DIR="$SIDECAR_SANDBOX/staged-old"
     mkdir -p "$TMP_DIR"
