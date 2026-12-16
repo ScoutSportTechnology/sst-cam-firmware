@@ -1294,6 +1294,7 @@ select_release_sidecars() {
 }
 # --- release-sidecars:end
 select_release_sidecars
+# --- stage-sidecars:begin
 # Stage available runtime modules beside the executable. Release notes record
 # separate digests for new assets; a partial module set is never installable.
 for module in "${MODULES[@]}"; do
@@ -1308,7 +1309,7 @@ for module in "${MODULES[@]}"; do
       '.assets[] | select(.name == $name) | .browser_download_url' | head -n1)"
     [ -n "$module_url" ] || die "release ${resolved_tag} missing ${asset}"
     module_sha="$(printf '%s' "$release_json" | jq -r --arg name "$asset" \
-      '(.body // "") | split("\n")[] | select(endswith($name)) | capture("sha256: +(?<sha>[0-9a-fA-F]{64})") | .sha' | head -n1 | tr '[:upper:]' '[:lower:]')"
+      '.body // "" | split("\n")[] | select(endswith($name)) | capture("sha256: +(?<sha>[0-9a-fA-F]{64})") | .sha' | head -n1 | tr '[:upper:]' '[:lower:]')"
     [ -n "$module_sha" ] || die "release ${resolved_tag} has no sha256 for ${asset}"
     curl -fsSL -o "$staged" "$module_url" || die "download failed for ${asset}"
     [ "$(sha256sum "$staged" | awk '{print $1}')" = "$module_sha" ] \
@@ -1317,6 +1318,7 @@ for module in "${MODULES[@]}"; do
   [ -s "$staged" ] || die "sidecar is empty: ${module}"
   case "$(file -b "$staged")" in *ELF*aarch64*) : ;; *) die "invalid aarch64 sidecar: ${module}" ;; esac
 done
+# --- stage-sidecars:end
 
 # --- Validate it is an aarch64 ELF (still BEFORE touching the service) -------
 # Runs for BOTH paths: a local host-arch (x86_64) build is correctly rejected
