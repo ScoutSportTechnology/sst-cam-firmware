@@ -9,6 +9,7 @@
 #include <utility>
 #include <vector>
 
+#include "app/capture/ports/paired-capture.hpp"
 #include "domain/pipeline/services/frame-pair-ring.hpp"
 
 namespace sst::capture::argus {
@@ -94,7 +95,7 @@ class SharedController {
     Controls controls_;
     GainLimits limits_;
 };
-class DirectCapture {
+class DirectCapture final : public sst::capture::IPairedCapture {
    public:
     explicit DirectCapture(std::shared_ptr<Hardware> hardware, bool deployment_gate,
                            std::size_t max_pairs = kRingPairs,
@@ -102,14 +103,14 @@ class DirectCapture {
                                                    kNv12Bytes,
                            std::chrono::nanoseconds extra_skew = std::chrono::milliseconds(2),
                            std::uint64_t max_exposure_ns = kFlickerExposureNs);
-    ~DirectCapture();
-    auto Start() -> void;
+    ~DirectCapture() override;
+    auto Start() -> void override;
     auto SetTargetLuma(float target_luma) -> void;
-    auto Poll(int camera) -> void;
-    auto Reset(int camera) -> void;
+    auto Poll(int camera) -> bool override;
+    auto Reset(int camera) -> void override;
     auto PopDue(std::chrono::nanoseconds now,
-                std::chrono::nanoseconds delay) -> std::optional<sst::pipeline::FramePair>;
-    auto Stop() -> void;
+                std::chrono::nanoseconds delay) -> std::optional<sst::pipeline::FramePair> override;
+    auto Stop() -> void override;
     [[nodiscard]] auto Stats() const -> sst::pipeline::FramePairRingStats { return ring_.Stats(); }
     [[nodiscard]] auto PairingStats() const -> sst::pipeline::PairStats { return sync_.Stats(); }
     [[nodiscard]] auto CurrentControls() const -> Controls { return controller_.Current(); }

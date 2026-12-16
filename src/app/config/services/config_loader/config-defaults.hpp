@@ -14,6 +14,7 @@ inline constexpr std::string_view kDeviceJson = R"({
   "manufacturer": "Scout Sport Technology",
   "model": "v1",
   "name": "sst-cam",
+  "pipeline_mode": "manual",
   "serial_number": "00000000",
   "timestamp": "monotonic",
   "timezone": "UTC",

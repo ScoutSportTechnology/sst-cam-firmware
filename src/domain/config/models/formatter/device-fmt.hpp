@@ -127,11 +127,13 @@ struct fmt::formatter<sst::config::DeviceData> {
                               "  manufacturer={},\n"
                               "  timezone={},\n"
                               "  timestamp={},\n"
+                              "  pipeline_mode={},\n"
                               "  connectivity={}\n"
                               "}}",
                               StrOptToStr(data.name), StrOptToStr(data.model),
                               StrOptToStr(data.version), StrOptToStr(data.serial_number),
                               StrOptToStr(data.manufacturer), StrOptToStr(data.timezone),
-                              StrOptToStr(data.timestamp), ObjOptToStr(data.connectivity));
+                              StrOptToStr(data.timestamp), StrOptToStr(data.pipeline_mode),
+                              ObjOptToStr(data.connectivity));
     }
 };

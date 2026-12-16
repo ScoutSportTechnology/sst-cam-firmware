@@ -340,7 +340,7 @@ Per-stage notes:
 - **Storage**: writes the (optionally overlaid) final frames to disk — local recording / archive.
 - **Streaming**: sends the (optionally overlaid) final frames over the network — RTSP / HLS / etc.
 
-Storage and streaming consume the same final buffer in parallel; either can be enabled or disabled independently. Capture threads do minimal work and never block on downstream. Buffers are bounded and drop old data. `PipelineOrchestrator` already runs the producer/consumer worker threads (single-camera, inline full-frame crop); the AI → physics → decision shared stages are not built yet — the hardware demo adds the `IDecision` seam and the second camera.
+The default `manual` pipeline uses both GStreamer camera chains, `ManualDecision` camera selection, OpenCV postprocessing, and clean recording plus optionally overlaid or side-by-side streaming. The selectable `hybrid_fuse` pipeline uses paired direct Argus capture → TensorRT `IDetector` → geometry/fusion/dedupe inside `DomainTracker` → `DomainDirector` pose → `CpuVirtualCameraRenderer` (selected camera's CPU NV12 crop) → the same recording and streaming sinks. Both expose `ILivePipeline` for health and thumbnails. Hybrid uses approximate rig geometry and has not been calibrated, GPU-optimized or HIL-validated; its detector engine must be provisioned explicitly. The dual-camera raw training proxy is disabled in hybrid mode because the direct-capture path does not feed it; clean recording and streaming still consume the rendered output. Persistent render rejection fails the session rather than leaving it healthy without output. There is no separate ball-trajectory physics stage or look-ahead delay ring.
 
 ## Module status
 
@@ -351,16 +351,16 @@ Built and working:
 - [x] **Buffer** — `LatestOnlySlot<T>`, `DropOldestRing<T>`, plus `MaterializeFrame` for releasing GstBuffer-backed frames at the buffer boundary (`src/domain/buffer/`).
 - [x] **Network / control** — WiFi and Bluetooth BLE control modules.
 - [x] **Processing** — `IPreprocessor` / `IPostprocessor` ports + OpenCV adapter (Grayscale / Binary / RGB AI modes; crop + resize + format-convert post). `FrameBundle`, `CropRect`, `ColorMode` (`src/{domain,app,adapters}/processing/`).
-- [x] **Pipeline orchestration** — `PipelineOrchestrator` (`src/app/pipeline/services/orchestrator/`) wires capture → preprocess → materialize → buffer → postprocess → fan-out via two worker threads (`ProducerLoop`/`ConsumerLoop`). Single-camera with an inline full-frame crop today; the `IDecision` seam and second camera are the hardware-demo work.
+- [x] **Pipeline orchestration** — default `PipelineOrchestrator` runs both GStreamer cameras with manual choice, and selectable `VisionLivePipeline` runs paired direct capture through detector, tracker, director and pose-driven CPU render into the same record/stream sinks. The latter remains offline-verified only.
 - [x] **Storage** — `RecordingService` (`src/app/storage/services/recording_service/`) + GStreamer continuous recorder write MP4s to disk; `DownloadServer` enumerates them and mints TTL download tokens.
 - [x] **Streaming** — `StreamingService` (`src/app/streaming/services/streaming_service/`) fans out to an RTSP app-stream server + RTMP streamer (`src/adapters/streaming/`). RTSP `StartAppStream` is started by `WifiDirectHandler::HandleStart` when the WiFi-Direct group forms (the server listens; the x264 encode is instantiated lazily per connected viewer via `media-configure`, so idle costs no encode) and torn down by `SessionCleanup`.
 - [x] **Overlay** — `OverlayHandler`, cairo renderer, GStreamer compositor, proto→domain mapper (`src/{domain,app,adapters}/overlay/`). Built but **not yet wired into the final-frame production path**.
 
 Not started:
 
-- [ ] **Decision** — picks which camera's frame + crop / zoom rect; hands off to postprocess. (The hardware demo adds a static cam-0 `StaticDecision` behind the `IDecision` port — the intelligence seam.)
-- [ ] **AI / tracking** — TensorRT model + adapter; field and ball first, players + jersey numbers later. One inference per camera.
-- [ ] **Physics** — ball trajectory / world-coordinate projection from both cameras' detections.
+- [x] **Decision / framing** — `ManualDecision` handles manual camera selection; `DomainDirector` produces `VirtualCameraPose` and `CpuVirtualCameraRenderer` selects/clamps a source crop in hybrid mode.
+- [x] **AI / tracking foundation** — `IDetector` has TensorRT RF-DETR, replay and synthetic adapters; `DomainTracker` wraps the existing geometry, dedupe and tracking pipeline. Detector accuracy and engine provisioning still need polish.
+- [ ] **Physics** — ball trajectory estimation beyond the existing approximate panorama projection.
 - [ ] **Microphone** — MAX4466 dual-mic integration.
 
 > **No database module.** There is no SQLite/DB module in `src/` and no `db/` directory. Recording metadata is enumerated directly from the filesystem (`DownloadServer` over the MP4 files in `cfg.storage.video`). Earlier docs claimed a SQLite + `DbSeeder` module — that was never built.

@@ -1,5 +1,6 @@
 #pragma once
 #include <nlohmann/json.hpp>
+#include <stdexcept>
 
 #include "adapters/config/json/json-opt.hpp"
 #include "domain/config/models/device.hpp"
@@ -48,6 +49,11 @@ inline void from_json(const json& jsonObject, DeviceData& values) {
     json_get_opt(jsonObject, "manufacturer", values.manufacturer);
     json_get_opt(jsonObject, "timezone", values.timezone);
     json_get_opt(jsonObject, "timestamp", values.timestamp);
+    json_get_opt(jsonObject, "pipeline_mode", values.pipeline_mode);
+    if (values.pipeline_mode && *values.pipeline_mode != "manual" &&
+        *values.pipeline_mode != "hybrid_fuse") {
+        throw std::invalid_argument("device.pipeline_mode must be manual or hybrid_fuse");
+    }
     json_get_opt(jsonObject, "connectivity", values.connectivity);
 }
 

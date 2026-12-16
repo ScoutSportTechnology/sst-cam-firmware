@@ -38,6 +38,17 @@ class ProxySink final : public sst::raw_capture::IRawCaptureSink {
     std::filesystem::path last_dir;
 };
 
+TEST(ProxyOwnersTest, DisabledHybridProxyNeverCreatesEmptyCameraFiles) {
+    ProxySink sink;
+    sst::raw_capture::ProxyOwners owners(sink, false);
+    const auto output = std::filesystem::path("/videos") / kMatch / (std::string(kMatch) + ".mp4");
+    EXPECT_FALSE(owners.Start(sst::raw_capture::ProxyOwners::Owner::kRecording, kMatch, output));
+    EXPECT_FALSE(owners.Start(sst::raw_capture::ProxyOwners::Owner::kStreaming, kMatch, output));
+    owners.StopAll();
+    EXPECT_EQ(sink.starts, 0);
+    EXPECT_FALSE(sink.IsCapturing());
+}
+
 TEST(ProxyOwnersTest, BothOwnersShareOneCaptureUntilLastStop) {
     ProxySink sink;
     sst::raw_capture::ProxyOwners owners(sink);

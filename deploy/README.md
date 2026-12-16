@@ -27,11 +27,9 @@ just deploy-firmware jetson.local --no-camera     # extra install.sh flags pass 
 Or by hand:
 
 ```bash
-just build  # binary + diagnostic library → dist/
-scp dist/sst_cam_firmware-aarch64 dist/libsst_argus_hardware.so deploy/install.sh user@jetson:/tmp/
+just build  # binary + Argus/TensorRT modules → dist/
+scp dist/sst_cam_firmware-aarch64 dist/libsst_argus_hardware.so dist/libsst_tensorrt_detector.so deploy/install.sh user@jetson:/tmp/
 ssh -t user@jetson "sudo bash /tmp/install.sh --binary /tmp/sst_cam_firmware-aarch64"
-# Diagnostic-only: install the local library beside the binary after verifying the device build.
-ssh user@jetson "sudo install -m 755 /tmp/libsst_argus_hardware.so /opt/sst-cam/bin/libsst_argus_hardware.so"
 ```
 
 `--binary <path>` skips the GitHub release resolve/download entirely and feeds the
@@ -41,8 +39,10 @@ swap with backup, and rollback-on-failure. `--version` is ignored; `--sha256`, i
 given, is checked against the local file. Requires `ssh`/`scp` on the host and
 key-based access to the device.
 
-The normal systemd service remains GStreamer-backed and never opens the local Argus
-library. The release/installer sidecar digest integration is a separate follow-up.
+The default `manual` mode remains GStreamer-backed. Selecting `hybrid_fuse` in
+`device.json` requires a provisioned `SST_DETECTOR_ENGINE`; the installer places
+both checked sidecars beside the executable. Offline module-load checks do not
+validate a TensorRT engine or camera hardware.
 For an operator-only 10-minute dual-camera diagnostic, stop the service
 (to release both sensors) and run the following manually:
 
