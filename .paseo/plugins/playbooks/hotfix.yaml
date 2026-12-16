@@ -1,21 +1,75 @@
 title: Hotfix
+description: Bugfix from main with the smallest change; PR to main, CI, your GitHub approval, merge, then sync main into development.
+concurrency: 1
 isolation: { mode: worktree, submodules: all, base: main }
 inputs:
   goal: { type: string, required: true }
   scope: { type: string, required: true }
-  done_when: { type: string, required: true }
+  done_when: { type: string, required: true, description: "Observable behaviour only; never CI or the full suite" }
   area: { type: string, default: all }
-  branch: { type: string, required: true }
+  branch: { type: string, required: true, description: "hotfix/<description>" }
   pr_title: { type: string, required: true }
   base: { type: string, default: main }
-outputs:
-  pr_url: { type: string }
 steps:
+  - id: evidence
+    role:
+      name: researcher
+      prompt: |
+        Collect the evidence for this job. Write the brief and any captures to /root/scratch/evidence/{{ run.id }}/.
+        Goal: {{ inputs.goal }}
+        Scope: {{ inputs.scope }}
+        Done when: {{ inputs.done_when }}
+        Area: {{ inputs.area }}
+    inputs: [goal, scope, done_when, area]
+    outputs: { brief_path: { type: string } }
+    outcomes: [success, blocked]
+    on:
+      blocked: { ask: "The researcher needs your decision.", max_loops: 3 }
+  - id: reproduce
+    needs: [evidence]
+    role:
+      name: implementer
+      prompt: |
+        Reproduce the bug with a test that fails because of it, and commit only that test. Don't fix the code yet. Keep the change to the smallest possible fix.
+        Goal: {{ inputs.goal }}
+        Scope: {{ inputs.scope }}
+        Evidence brief: {{ inputs.brief_path }}
+    inputs:
+      goal: "{{ playbook.inputs.goal }}"
+      scope: "{{ playbook.inputs.scope }}"
+      brief_path: "{{ steps.evidence.outputs.brief_path }}"
+    outcomes: [success, blocked]
+    on:
+      blocked: { ask: "The bug can't be reproduced without your input.", max_loops: 5 }
   - id: change
+    needs: [reproduce]
     playbook: { name: change }
-    inputs: [goal, scope, done_when, area, base]
-  - id: open_pr
+    inputs:
+      brief_path: "{{ steps.evidence.outputs.brief_path }}"
+  - id: docs
     needs: [change]
+    role:
+      name: writer
+      prompt: |
+        Docs step. Update the project docs this change made untrue or incomplete; commit or report that nothing needed updating.
+        Goal: {{ inputs.goal }}
+        Scope: {{ inputs.scope }}
+    inputs: [goal, scope]
+  - id: record
+    needs: [docs]
+    role:
+      name: writer
+      prompt: |
+        Record step. Update the OKF knowledge bundle for this change: what was done, how it was fixed and the cause, decisions, definitions.
+        Goal: {{ inputs.goal }}
+        Scope: {{ inputs.scope }}
+        Evidence brief: {{ inputs.brief_path }}
+    inputs:
+      goal: "{{ playbook.inputs.goal }}"
+      scope: "{{ playbook.inputs.scope }}"
+      brief_path: "{{ steps.evidence.outputs.brief_path }}"
+  - id: open_pr
+    needs: [record]
     script: { run: open-pr.sh }
     inputs: [branch, pr_title, base, pr_body]
     outputs: { sha: { type: string }, pr_url: { type: string } }
@@ -29,9 +83,20 @@ steps:
   - id: approve_main
     needs: [ci]
     gate:
-      question: "Raul: approve this hotfix PR to main in chat? A human-controlled merge and main-to-development sync are required; this playbook does not merge main."
+      question: "Raul: CI is green. Approve {{ steps.open_pr.outputs.pr_url }} on GitHub (main needs 1 approving review), then approve here. The run then merges it into main and syncs main into development."
       choices:
-        approved: { label: Approved in chat, comment: required }
-        rejected: { label: Hold, comment: required }
+        approved: { label: Approved on GitHub, comment: optional }
+        rejected: { label: Request changes, comment: required }
     on:
       rejected: { goto: change, max_loops: 3 }
+  - id: merge
+    needs: [approve_main]
+    script: { run: merge-pr.sh }
+    inputs: [pr_url, sha, base]
+  - id: sync
+    needs: [merge]
+    script: { run: sync-pr.sh, poll: 1m }
+    outcomes: [merged, conflict]
+    timeout: 2h
+    on:
+      conflict: { ask: "Syncing main into development needs you (conflict or red CI). Resolve it, then answer.", max_loops: 3 }

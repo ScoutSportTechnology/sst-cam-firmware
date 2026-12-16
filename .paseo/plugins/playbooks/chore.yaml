@@ -1,21 +1,58 @@
 title: Chore
+description: "Maintenance with no new behaviour: evidence, implement and review, docs and record, then PR, CI and auto-merge."
+concurrency: 2
 inputs:
   goal: { type: string, required: true }
   scope: { type: string, required: true }
-  done_when: { type: string, required: true }
+  done_when: { type: string, required: true, description: "Observable behaviour only; never CI or the full suite" }
   area: { type: string, default: all }
-  branch: { type: string, required: true }
+  branch: { type: string, required: true, description: "chore/<description>" }
   pr_title: { type: string, required: true }
-  plan_path: { type: string, default: none }
   base: { type: string, default: development }
-outputs:
-  pr_url: { type: string }
 steps:
+  - id: evidence
+    role:
+      name: researcher
+      prompt: |
+        Collect the evidence for this job. Write the brief and any captures to /root/scratch/evidence/{{ run.id }}/.
+        Goal: {{ inputs.goal }}
+        Scope: {{ inputs.scope }}
+        Done when: {{ inputs.done_when }}
+        Area: {{ inputs.area }}
+    inputs: [goal, scope, done_when, area]
+    outputs: { brief_path: { type: string } }
+    outcomes: [success, blocked]
+    on:
+      blocked: { ask: "The researcher needs your decision.", max_loops: 3 }
   - id: change
+    needs: [evidence]
     playbook: { name: change }
-    inputs: [goal, scope, done_when, area, plan_path, base]
-  - id: open_pr
+    inputs:
+      brief_path: "{{ steps.evidence.outputs.brief_path }}"
+  - id: docs
     needs: [change]
+    role:
+      name: writer
+      prompt: |
+        Docs step. Update the project docs this change made untrue or incomplete; commit or report that nothing needed updating.
+        Goal: {{ inputs.goal }}
+        Scope: {{ inputs.scope }}
+    inputs: [goal, scope]
+  - id: record
+    needs: [docs]
+    role:
+      name: writer
+      prompt: |
+        Record step. Update the OKF knowledge bundle for this change: what was done, how, decisions, definitions.
+        Goal: {{ inputs.goal }}
+        Scope: {{ inputs.scope }}
+        Evidence brief: {{ inputs.brief_path }}
+    inputs:
+      goal: "{{ playbook.inputs.goal }}"
+      scope: "{{ playbook.inputs.scope }}"
+      brief_path: "{{ steps.evidence.outputs.brief_path }}"
+  - id: open_pr
+    needs: [record]
     script: { run: open-pr.sh }
     inputs: [branch, pr_title, base, pr_body]
     outputs: { sha: { type: string }, pr_url: { type: string } }
@@ -25,17 +62,8 @@ steps:
     inputs: [pr_url, sha, base]
     timeout: 1h
     on:
-      failure: { goto: change, max_loops: 2 }
-  - id: approve
-    needs: [ci]
-    gate:
-      question: "Merge {{ steps.open_pr.outputs.pr_url }} into {{ playbook.inputs.base }}?"
-      choices:
-        approved: { label: Merge }
-        rejected: { label: Request changes, comment: required }
-    on:
-      rejected: { goto: change, max_loops: 3 }
+      failure: { goto: change, max_loops: 2 }   # the summary (failed jobs, log path, known base failures) reaches the implementer
   - id: merge
-    needs: [approve]
+    needs: [ci]
     script: { run: merge-pr.sh }
     inputs: [pr_url, sha, base]
