@@ -81,6 +81,7 @@
 #include "app/control/services/handlers/streaming.handler.hpp"
 #include "app/control/services/handlers/thumbnail.handler.hpp"
 #include "app/control/services/handlers/wifi-direct.handler.hpp"
+#include "app/control/services/live-camera-health.hpp"
 #include "app/control/services/startup-preflight.hpp"
 #include "app/control/services/telemetry_probe/telemetry-probe.hpp"
 #include "app/decision/services/manual_decision/manual-decision.hpp"
@@ -347,13 +348,12 @@ auto RunFirmware(const sigset_t& mask) -> int {
 
     sst::pipeline::ILivePipeline* live_pipeline = nullptr;
     sst::control::StartupPreflight* live_startup = nullptr;
-    const auto camera_health = [&live_pipeline, &live_startup](
+    const auto camera_health = [&live_pipeline, &live_startup, hybrid_fuse](
                                    std::uint32_t index) -> std::optional<sst_cam::CameraHealth> {
         if (live_pipeline == nullptr || live_startup == nullptr) {
             return std::nullopt;
         }
-        return live_pipeline->IsRunning() ? live_pipeline->CameraHealth(index)
-                                          : live_startup->CameraHealth(index);
+        return sst::control::LiveCameraHealth(*live_pipeline, *live_startup, hybrid_fuse, index);
     };
     const auto components = [&live_startup] {
         return live_startup != nullptr ? live_startup->Components() : sst_cam::DeviceComponents{};

@@ -22,6 +22,9 @@
 #include "adapters/vision/domain-director.hpp"
 #include "adapters/vision/domain-tracker.hpp"
 #include "adapters/vision/rig-estimate-geometry.hpp"
+#include "app/control/ports/system-stats.hpp"
+#include "app/control/services/handlers/device.handler.hpp"
+#include "app/control/services/live-camera-health.hpp"
 #include "app/control/services/startup-preflight.hpp"
 
 namespace sst::pipeline {
@@ -824,6 +827,104 @@ TEST(VisionLivePipeline, HybridPreflightStartsDirectCaptureAndReportsObservedHea
     EXPECT_EQ(startup.CameraHealth(0), sst_cam::CAMERA_HEALTH_OK);
     EXPECT_EQ(startup.CameraHealth(1), sst_cam::CAMERA_HEALTH_OK);
     pipeline.Stop();
+}
+
+TEST(VisionLivePipeline, HybridTelemetryKeepsFailureAfterPreviouslyHealthyCaptureStops) {
+    class Stats final : public sst::control::ISystemStats {
+       public:
+        [[nodiscard]] auto Read() const -> sst::control::SystemStats override { return {}; }
+    } stats;
+    auto hardware = std::make_shared<PairHardware>();
+    sst::capture::argus::DirectCapture capture(hardware, true);
+    PairDetector detector;
+    sst::vision::RigEstimateGeometry geometry;
+    sst::vision::DomainTracker tracker(geometry);
+    sst::vision::DomainDirector director;
+    sst::adapters::processing::OpenCvPostprocessor postprocessor(
+        {.output_width = 4, .output_height = 2});
+    sst::adapters::processing::CpuVirtualCameraRenderer renderer(postprocessor, 4, 2, CopyCpu);
+    CollectSink record;
+    CollectSink stream;
+    VisionLivePipeline pipeline(capture, detector, tracker, director, renderer, record, stream);
+    sst::control::StartupPreflight startup(
+        [&] {
+            return sst::control::StartupProbes{.camera0 = pipeline.CameraHealth(0).value(),
+                                               .camera1 = pipeline.CameraHealth(1).value(),
+                                               .gpu = sst_cam::COMPONENT_STATUS_OK,
+                                               .wifi = sst_cam::COMPONENT_STATUS_OK,
+                                               .ethernet = sst_cam::COMPONENT_STATUS_OK,
+                                               .bluetooth = sst_cam::COMPONENT_STATUS_OK,
+                                               .storage = sst_cam::COMPONENT_STATUS_OK,
+                                               .clock_synced = true};
+        },
+        {.ble = [] { return true; },
+         .network = [] { return true; },
+         .http = [] { return true; },
+         .pipeline = [&] { return pipeline.Start(); },
+         .require_healthy_cameras = false});
+    sst::control::DeviceHandler handler({}, stats, {.camera_health = [&](std::uint32_t index) {
+                                            return sst::control::LiveCameraHealth(pipeline, startup,
+                                                                                  true, index);
+                                        }});
+    sst_cam::Command command;
+    command.mutable_get_telemetry();
+    startup.Poll();
+    const auto now = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                         std::chrono::steady_clock::now().time_since_epoch())
+                         .count();
+    hardware->Feed(static_cast<std::uint64_t>(now));
+    ASSERT_TRUE(stream.WaitFor(1));
+    startup.Poll();
+    ASSERT_EQ(startup.CameraHealth(0), sst_cam::CAMERA_HEALTH_OK);
+    EXPECT_EQ(handler.Handle(command).telemetry().camera0_health(), sst_cam::CAMERA_HEALTH_OK);
+
+    hardware->FailAcquire();
+    const auto deadline = std::chrono::steady_clock::now() + 5s;
+    while (pipeline.IsRunning() && std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::yield();
+    }
+    ASSERT_FALSE(pipeline.IsRunning());
+    ASSERT_EQ(pipeline.CameraHealth(0), sst_cam::CAMERA_HEALTH_DOWN);
+    EXPECT_EQ(handler.Handle(command).telemetry().camera0_health(), sst_cam::CAMERA_HEALTH_DOWN);
+    EXPECT_EQ(handler.Handle(command).telemetry().camera1_health(), sst_cam::CAMERA_HEALTH_DOWN);
+    pipeline.Stop();
+}
+
+TEST(VisionLivePipeline, ManualPrestartHealthUsesCameraProbe) {
+    auto hardware = std::make_shared<PairHardware>();
+    sst::capture::argus::DirectCapture capture(hardware, true);
+    PairDetector detector;
+    sst::vision::RigEstimateGeometry geometry;
+    sst::vision::DomainTracker tracker(geometry);
+    sst::vision::DomainDirector director;
+    sst::adapters::processing::OpenCvPostprocessor postprocessor(
+        {.output_width = 4, .output_height = 2});
+    sst::adapters::processing::CpuVirtualCameraRenderer renderer(postprocessor, 4, 2, CopyCpu);
+    CollectSink record;
+    CollectSink stream;
+    VisionLivePipeline pipeline(capture, detector, tracker, director, renderer, record, stream);
+    sst::control::StartupPreflight startup(
+        [] {
+            return sst::control::StartupProbes{.camera0 = sst_cam::CAMERA_HEALTH_OK,
+                                               .camera1 = sst_cam::CAMERA_HEALTH_DOWN,
+                                               .gpu = sst_cam::COMPONENT_STATUS_MISSING,
+                                               .wifi = sst_cam::COMPONENT_STATUS_OK,
+                                               .ethernet = sst_cam::COMPONENT_STATUS_OK,
+                                               .bluetooth = sst_cam::COMPONENT_STATUS_OK,
+                                               .storage = sst_cam::COMPONENT_STATUS_OK,
+                                               .clock_synced = true};
+        },
+        {.ble = [] { return true; },
+         .network = [] { return true; },
+         .http = [] { return true; },
+         .pipeline = [&] { return pipeline.Start(); }});
+    startup.Poll();
+    ASSERT_FALSE(pipeline.IsRunning());
+    EXPECT_EQ(sst::control::LiveCameraHealth(pipeline, startup, false, 0),
+              sst_cam::CAMERA_HEALTH_OK);
+    EXPECT_EQ(sst::control::LiveCameraHealth(pipeline, startup, false, 1),
+              sst_cam::CAMERA_HEALTH_DOWN);
+    EXPECT_EQ(hardware->opened, 0);
 }
 
 TEST(VisionLivePipeline, HybridPreflightReportsCameraAcquisitionFailure) {
