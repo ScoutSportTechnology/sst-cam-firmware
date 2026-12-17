@@ -158,6 +158,7 @@ build)
   mkdir -p dist
   cp build/release/bin/sst_cam_firmware dist/sst_cam_firmware-aarch64
   cp build/release/bin/libsst_argus_hardware.so dist/libsst_argus_hardware.so
+  cp build/release/bin/libsst_tensorrt_detector.so dist/libsst_tensorrt_detector.so
   bash scripts/ci/test-capture-package.sh
   ;;
 ci)

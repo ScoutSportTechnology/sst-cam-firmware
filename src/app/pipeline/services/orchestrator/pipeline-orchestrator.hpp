@@ -14,7 +14,7 @@
 #include "app/capture/ports/frame-src.hpp"
 #include "app/decision/ports/decision.hpp"
 #include "app/overlay/ports/overlay-frame-source.hpp"
-#include "app/pipeline/ports/frame-snapshot-source.hpp"
+#include "app/pipeline/ports/live-pipeline.hpp"
 #include "app/processing/ports/frame-compositor.hpp"
 #include "app/processing/ports/postprocessor.hpp"
 #include "app/processing/ports/preprocessor.hpp"
@@ -72,7 +72,7 @@ struct CameraChain {
 // always presents camera 0. If camera 0 stalls, the consumer wakes every
 // consumer_pop_timeout, the decision returns nullopt, and it retries — no
 // deadlock, and other cameras' frames simply age out.
-class PipelineOrchestrator final : public sst::pipeline::IFrameSnapshotSource {
+class PipelineOrchestrator final : public ILivePipeline {
    public:
     // Both raw_sink and overlay_source are optional (may be null). When raw_sink
     // is set, every camera's materialized bundle is forked to it before the move
@@ -111,12 +111,12 @@ class PipelineOrchestrator final : public sst::pipeline::IFrameSnapshotSource {
     // Idempotent. Starts every camera's capture, then spawns the producer
     // threads and the consumer. Returns false (and stops anything started) if
     // any camera fails to start.
-    auto Start() -> bool;
+    auto Start() -> bool override;
     // Idempotent. Signals all threads to exit, joins them, stops every capture.
-    auto Stop() -> void;
-    [[nodiscard]] auto IsRunning() const -> bool;
+    auto Stop() -> void override;
+    [[nodiscard]] auto IsRunning() const -> bool override;
     [[nodiscard]] auto CameraHealth(std::size_t camera_index) const
-        -> std::optional<sst_cam::CameraHealth>;
+        -> std::optional<sst_cam::CameraHealth> override;
 
     // IFrameSnapshotSource: the most recent post-processed final frame, deep-
     // copied off any GstBuffer so it stays valid for the caller. std::nullopt

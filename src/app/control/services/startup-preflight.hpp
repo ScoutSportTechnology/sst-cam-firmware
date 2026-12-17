@@ -34,6 +34,7 @@ struct StartupActions {
     std::function<bool()> network;
     std::function<bool()> http;
     std::function<bool()> pipeline;
+    bool require_healthy_cameras{true};
 };
 
 class StartupPreflight {

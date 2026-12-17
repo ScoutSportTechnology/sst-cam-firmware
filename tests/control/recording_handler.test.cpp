@@ -272,6 +272,21 @@ TEST(RecordingHandlerTest, RecordingStartsProxyInItsMatchFolderAndStopsIt) {
     EXPECT_EQ(proxy.stops, 1);
 }
 
+TEST(RecordingHandlerTest, HybridRecordsWithoutOpeningEmptyRawProxy) {
+    FakeCleanup cleanup;
+    SessionManager session_mgr(cleanup);
+    FakeRecorder recorder;
+    FakeTimeline timeline;
+    FakeProxy proxy;
+    sst::raw_capture::ProxyOwners owners(proxy, false);
+    RecordingHandler handler(session_mgr, recorder, timeline, owners, ZeroClock);
+    AdvanceToReady(session_mgr);
+
+    EXPECT_EQ(handler.Handle(Cmd(sst_cam::RECORDING_START)).status(), sst_cam::OK);
+    EXPECT_EQ(recorder.start_calls, 1);
+    EXPECT_EQ(proxy.starts, 0);
+}
+
 TEST(RecordingHandlerTest, ConcurrentSessionEndDuringRecorderStartDoesNotLeakProxy) {
     FakeCleanup cleanup;
     SessionManager session_mgr(cleanup);

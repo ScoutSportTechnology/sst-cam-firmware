@@ -153,18 +153,18 @@ auto DirectCapture::Start() -> void {
     controller_.Seed(hardware_->InitialControls(0));
     controller_.SetGainLimits(shared_limits);
 }
-auto DirectCapture::Poll(int camera) -> void {
+auto DirectCapture::Poll(int camera) -> bool {
     if (camera < 0 || camera > 1 || !lifetime_->opened[camera]) {
         throw std::runtime_error("camera not open");
     }
     auto sample = hardware_->Acquire(camera);
     if (!sample) {
-        return;
+        return false;
     }
     if (sample->timestamp_ns == 0 || sample->timestamp_ns <= last_timestamp_[camera]) {
         hardware_->Release({camera, sample->slot});
         Reset(camera);
-        return;
+        return false;
     }
     const auto other = 1 - camera;
     constexpr std::uint64_t kEpochToleranceNs = 2'000'000'000;
@@ -173,7 +173,7 @@ auto DirectCapture::Poll(int camera) -> void {
          last_timestamp_[other] > sample->timestamp_ns + kEpochToleranceNs)) {
         hardware_->Release({camera, sample->slot});
         Reset(camera);
-        return;
+        return false;
     }
     last_timestamp_[camera] = sample->timestamp_ns;
     if (clock_epoch_[camera] == 0) {
@@ -222,6 +222,7 @@ auto DirectCapture::Poll(int camera) -> void {
                      sample->isp_gain, sample->wb_red, sample->wb_blue);
         last_log_[camera] = now;
     }
+    return true;
 }
 auto DirectCapture::Reset(int camera) -> void {
     if (camera < 0 || camera > 1) {

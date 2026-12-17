@@ -85,6 +85,9 @@ jobs:
       - uses: ScoutSportTechnology/.github/actions/publish-release@v1.1.0
         with:
           tag: ${{ inputs.tag }}
-          files: ${{ steps.asset.outputs.path }}
+          files: |
+            ${{ steps.asset.outputs.path }}
+            dist/libsst_argus_hardware.so
+            dist/libsst_tensorrt_detector.so
           prerelease: ${{ inputs.prerelease }}
           notes: ${{ inputs.notes }}

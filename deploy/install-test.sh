@@ -352,8 +352,129 @@ fi
 # the --binary path too (rejecting an x86_64 host build).
 if grep -q 'ELF\*aarch64' "$INSTALL_SH"; then ok; else bad "install.sh must keep the aarch64-ELF guard for both install paths"; fi
 
+# A pre-sidecar release remains installable, while a partial sidecar release
+# must be rejected before stopping the running service.
+SIDECAR_SANDBOX="$(mktemp -d)"
+trap 'rm -rf "$IDENTITY_SANDBOX" "$SIDECAR_SANDBOX"' EXIT
+sed -n '/# --- release-sidecars:begin/,/# --- release-sidecars:end/p' "$INSTALL_SH" > "$SIDECAR_SANDBOX/sidecars.sh"
+if [ -s "$SIDECAR_SANDBOX/sidecars.sh" ] && command -v jq >/dev/null; then
+  for assets in '[]' '[{"name":"libsst_argus_hardware.so"}]' \
+    '[{"name":"libsst_argus_hardware.so"},{"name":"libsst_tensorrt_detector.so"}]'; do
+    count=$(
+      # Sourced installer function consumes these fixture variables.
+      # shellcheck disable=SC2034
+      LOCAL_BINARY=""
+      # shellcheck disable=SC2034
+      resolved_tag="fixture"
+      # shellcheck disable=SC2034
+      release_json=$(jq -n --argjson assets "$assets" '{assets:$assets}')
+      # shellcheck disable=SC2317,SC2329
+      die() { exit 9; }
+      # shellcheck source=/dev/null
+      . "$SIDECAR_SANDBOX/sidecars.sh"
+      select_release_sidecars
+      printf '%s\n' "${#MODULES[@]}"
+    ) 2>/dev/null || count=failed
+    case "$assets:$count" in
+      '[]:0'|'[{"name":"libsst_argus_hardware.so"},{"name":"libsst_tensorrt_detector.so"}]:2') ok ;;
+      '[{"name":"libsst_argus_hardware.so"}]:failed') ok ;;
+      *) bad "unexpected release sidecar selection: $assets -> $count" ;;
+    esac
+  done
+elif [ ! -s "$SIDECAR_SANDBOX/sidecars.sh" ]; then
+  bad 'installer must select sidecars by complete release asset set'
+fi
+
+# Exercise the real release staging block with GitHub-shaped metadata: digests
+# belong to the release body, not to individual asset objects. The payloads
+# stay local; no service or network command is invoked.
+sed -n '/# --- stage-sidecars:begin/,/# --- stage-sidecars:end/p' "$INSTALL_SH" > "$SIDECAR_SANDBOX/stage.sh"
+if [ -s "$SIDECAR_SANDBOX/stage.sh" ] && command -v jq >/dev/null; then
+  printf 'argus module bytes\n' > "$SIDECAR_SANDBOX/libsst_argus_hardware.so"
+  printf 'detector module bytes\n' > "$SIDECAR_SANDBOX/libsst_tensorrt_detector.so"
+  argus_sha="$(sha256sum "$SIDECAR_SANDBOX/libsst_argus_hardware.so" | awk '{print $1}')"
+  detector_sha="$(sha256sum "$SIDECAR_SANDBOX/libsst_tensorrt_detector.so" | awk '{print $1}')"
+  release_body="$(printf 'sha256: %064d  sst_cam_firmware-v0.1.0-aarch64\nsha256: %s  libsst_argus_hardware.so\nsha256: %s  libsst_tensorrt_detector.so\n' 0 "$argus_sha" "$detector_sha")"
+  release_fixture="$(jq -n --arg body "$release_body" --arg dir "$SIDECAR_SANDBOX" '{tag_name:"v0.1.0",body:$body,assets:[{name:"sst_cam_firmware-v0.1.0-aarch64",browser_download_url:($dir + "/binary")},{name:"libsst_argus_hardware.so",browser_download_url:($dir + "/libsst_argus_hardware.so")},{name:"libsst_tensorrt_detector.so",browser_download_url:($dir + "/libsst_tensorrt_detector.so")}]}')"
+  for corrupt in none argus detector missing-argus missing-detector; do
+    fixture="$release_fixture"
+    case "$corrupt" in
+      argus) fixture="${fixture//$argus_sha/$(printf '%064d' 1)}" ;;
+      detector) fixture="${fixture//$detector_sha/$(printf '%064d' 1)}" ;;
+      missing-argus) fixture="${fixture//$argus_sha/}" ;;
+      missing-detector) fixture="${fixture//$detector_sha/}" ;;
+    esac
+    stopped="$SIDECAR_SANDBOX/stopped-$corrupt"
+    rc=0
+    (
+      LOCAL_BINARY=""
+      resolved_tag=v0.1.0
+      release_json="$fixture"
+      TMP_DIR="$SIDECAR_SANDBOX/staged-$corrupt"
+      mkdir -p "$TMP_DIR"
+      # shellcheck disable=SC2317,SC2329
+      die() { exit 9; }
+      # shellcheck disable=SC2317,SC2329
+      curl() { cp "${@: -1}" "$3"; }
+      # shellcheck disable=SC2317,SC2329
+      file() { printf 'ELF 64-bit LSB shared object, ARM aarch64\n'; }
+      # shellcheck source=/dev/null
+      . "$SIDECAR_SANDBOX/sidecars.sh"
+      select_release_sidecars
+      # shellcheck source=/dev/null
+      . "$SIDECAR_SANDBOX/stage.sh"
+      : > "$stopped" # represents reaching the later service-stop phase
+    ) 2>/dev/null || rc=$?
+    if [ "$corrupt" = none ]; then
+      if [ "$rc" -eq 0 ] && [ -f "$stopped" ] &&
+         cmp -s "$SIDECAR_SANDBOX/libsst_argus_hardware.so" "$SIDECAR_SANDBOX/staged-none/libsst_argus_hardware.so" &&
+         cmp -s "$SIDECAR_SANDBOX/libsst_tensorrt_detector.so" "$SIDECAR_SANDBOX/staged-none/libsst_tensorrt_detector.so"; then
+        ok
+      else
+        bad 'release with both body digests must stage both matching sidecars'
+      fi
+    elif [ "$rc" -eq 9 ] && [ ! -e "$stopped" ]; then
+      ok
+    else
+      bad "$corrupt digest mismatch must fail before service stop"
+    fi
+  done
+  # Historical binary-only releases must still reach the service phase without
+  # requiring either sidecar or a sidecar digest.
+  rc=0
+  (
+    # shellcheck disable=SC2034
+    LOCAL_BINARY=""
+    # shellcheck disable=SC2034
+    resolved_tag=v0.0.1
+    # shellcheck disable=SC2034
+    release_json='{"tag_name":"v0.0.1","body":"","assets":[{"name":"sst_cam_firmware-v0.0.1-aarch64","browser_download_url":"https://example.invalid/binary"}]}'
+    TMP_DIR="$SIDECAR_SANDBOX/staged-old"
+    mkdir -p "$TMP_DIR"
+    # shellcheck disable=SC2317,SC2329
+    die() { exit 9; }
+    # shellcheck source=/dev/null
+    . "$SIDECAR_SANDBOX/sidecars.sh"
+    select_release_sidecars
+    # shellcheck source=/dev/null
+    . "$SIDECAR_SANDBOX/stage.sh"
+    [ "${#MODULES[@]}" -eq 0 ]
+  ) || rc=$?
+  if [ "$rc" -eq 0 ]; then ok; else bad 'historical binary-only release must not require sidecars'; fi
+  stage_ln="$(grep -n '# --- stage-sidecars:end' "$INSTALL_SH" | head -n1 | cut -d: -f1)"
+  if [ -n "$stage_ln" ] && [ -n "$stop_ln" ] && [ "$stage_ln" -lt "$stop_ln" ]; then
+    ok
+  else
+    bad 'sidecar staging and verification must precede service stop'
+  fi
+elif [ ! -s "$SIDECAR_SANDBOX/stage.sh" ]; then
+  bad 'installer sidecar staging block not found'
+else
+  printf '  SKIP: sidecar release staging requires jq (run this test on the host)\n'
+fi
+
 BOOT_SANDBOX="$(mktemp -d)"
-trap 'rm -rf "$IDENTITY_SANDBOX" "$BOOT_SANDBOX"' EXIT
+trap 'rm -rf "$IDENTITY_SANDBOX" "$BOOT_SANDBOX" "$SIDECAR_SANDBOX"' EXIT
 sed -n '/# --- firmware-class:begin/,/# --- firmware-class:end/p' "$INSTALL_SH" > "${BOOT_SANDBOX}/firmware-class.sh"
 if [ -s "${BOOT_SANDBOX}/firmware-class.sh" ]; then
   check_boot_path() {
@@ -430,7 +551,7 @@ else
 fi
 
 BT_SANDBOX="$(mktemp -d)"
-trap 'rm -rf "$IDENTITY_SANDBOX" "$BOOT_SANDBOX" "$BT_SANDBOX"' EXIT
+trap 'rm -rf "$IDENTITY_SANDBOX" "$BOOT_SANDBOX" "$BT_SANDBOX" "$SIDECAR_SANDBOX"' EXIT
 sed -n '/# --- bt-recovery:begin/,/# --- bt-recovery:end/p' "$INSTALL_SH" > "$BT_SANDBOX/install-bt"
 if [ -s "$BT_SANDBOX/install-bt" ]; then
   if (

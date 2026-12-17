@@ -1,8 +1,8 @@
 # Vision P2 detector status (2026-12-11)
 
-## Current merged status
+## Current status
 
-The detector port and adapters merged in [#106](https://github.com/ScoutSportTechnology/sst-cam-firmware/pull/106), after capture #105. JSONL format: [detection-contract.md](detection-contract.md). The `--detector-diagnostic` command remains off unless `SST_ENABLE_VISION_DETECTOR=1` and `SST_DETECTOR_ENGINE` select an engine; the default firmware pipeline is unchanged.
+The detector port and adapters merged in [#106](https://github.com/ScoutSportTechnology/sst-cam-firmware/pull/106), after capture #105. JSONL format: [detection-contract.md](detection-contract.md). The `--detector-diagnostic` command remains off unless `SST_ENABLE_VISION_DETECTOR=1` and `SST_DETECTOR_ENGINE` select an engine. The default firmware pipeline remains manual GStreamer, but `device.json` can now explicitly select `hybrid_fuse`, which requires `SST_DETECTOR_ENGINE` and routes paired direct capture through detector, tracker, director and CPU renderer into the existing output sinks. This normal-service path is offline-tested only; the historical diagnostic results below do not validate its full live throughput or calibration.
 
 Jetson candidate timing merged in [#112](https://github.com/ScoutSportTechnology/sst-cam-firmware/pull/112): [detector-timing.md](detector-timing.md) compares the existing 512² batch-2 engine, two-tile 512² batch-4, and untiled 640² batch-2 under standalone fallback load, **not** full firmware recording or a rollout acceptance. [#113](https://github.com/ScoutSportTechnology/sst-cam-firmware/pull/113) added support for static 512² and 640² batch-2 engines, reading the input shape from the engine binding; 512² stays the default. It also added gated `--hil-record` mode, requiring `SST_HIL=1` plus the detector gate, to exercise the firmware recorder alongside detection. See [detector-640-hil.md](detector-640-hil.md) for its scope and procedure. **The 512² vs 640² Jetson HIL recording comparison has not been run yet**; neither a 640² production default nor full-pipeline acceptance has been established.
 

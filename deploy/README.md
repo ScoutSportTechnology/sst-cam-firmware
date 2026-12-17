@@ -1,7 +1,12 @@
 # Deploying sst-cam-firmware to a Jetson
 
-Each GitHub Release carries the cross-built binary
-`sst_cam_firmware-<tag>-aarch64` (JetPack 7.2 / L4T r39.2). The installer
+Each new GitHub Release carries the cross-built binary
+`sst_cam_firmware-<tag>-aarch64` (JetPack 7.2 / L4T r39.2) and the
+`libsst_argus_hardware.so` and `libsst_tensorrt_detector.so` runtime modules.
+Their individual SHA-256 lines are recorded in the release notes. Older releases
+without either module remain installable; a release with only one module or
+missing/mismatched module digests is rejected before stopping the service. The
+installer
 (`deploy/install.sh`) lives only here in the repo — the single source of truth —
 and is run straight from the repo at the tag you're installing (the exact command
 is printed in every release's notes). A release is either a **beta**
@@ -27,22 +32,26 @@ just deploy-firmware jetson.local --no-camera     # extra install.sh flags pass 
 Or by hand:
 
 ```bash
-just build  # binary + diagnostic library → dist/
-scp dist/sst_cam_firmware-aarch64 dist/libsst_argus_hardware.so deploy/install.sh user@jetson:/tmp/
+just build  # binary + Argus/TensorRT modules → dist/
+scp dist/sst_cam_firmware-aarch64 dist/libsst_argus_hardware.so dist/libsst_tensorrt_detector.so deploy/install.sh user@jetson:/tmp/
 ssh -t user@jetson "sudo bash /tmp/install.sh --binary /tmp/sst_cam_firmware-aarch64"
-# Diagnostic-only: install the local library beside the binary after verifying the device build.
-ssh user@jetson "sudo install -m 755 /tmp/libsst_argus_hardware.so /opt/sst-cam/bin/libsst_argus_hardware.so"
 ```
 
 `--binary <path>` skips the GitHub release resolve/download entirely and feeds the
 local file through the **same** path as a real install: the aarch64-ELF guard (an
 accidental x86_64 host build is rejected), the JetPack-platform guard, the atomic
-swap with backup, and rollback-on-failure. `--version` is ignored; `--sha256`, if
-given, is checked against the local file. Requires `ssh`/`scp` on the host and
-key-based access to the device.
+swap with backup, and rollback-on-failure. Both module files must be in the same
+directory as the local binary; the installer checks and installs them beside the
+executable. `--version` is ignored; `--sha256`, if given, is checked against the
+local binary. Requires `ssh`/`scp` on the host and key-based access to the device.
 
-The normal systemd service remains GStreamer-backed and never opens the local Argus
-library. The release/installer sidecar digest integration is a separate follow-up.
+The default `manual` mode remains GStreamer-backed. Set
+`"pipeline_mode": "hybrid_fuse"` in `/etc/sst/cam/config/device.json` and provide
+an explicit `SST_DETECTOR_ENGINE` path in the firmware service environment to
+select paired Argus capture and TensorRT inference. The installer places both checked sidecars
+beside the executable but does not provide the engine. An absent/unloadable engine
+fails startup rather than falling back to manual. Offline module-load checks do
+not validate a TensorRT engine or camera hardware.
 For an operator-only 10-minute dual-camera diagnostic, stop the service
 (to release both sensors) and run the following manually:
 
@@ -128,9 +137,11 @@ systemctl status sst-cam-firmware
      only in the DEFAULT label's APPEND in `/boot/extlinux/extlinux.conf`. Other
      labels stay untouched. Changes take effect on the **next boot**; restore
      `/boot/extlinux/extlinux.conf.bak-sstcam` to roll back.
-3. **No-op** if the installed binary already matches (sha256).
-4. Stops the service, **atomically** swaps in the new binary (keeps a `.bak`),
-   restarts.
+3. **No-op** only if the installed binary matches its sha256 and every selected
+   sidecar matches the staged copy; a changed module is installed even when the
+   binary is unchanged.
+4. Stops the service, **atomically** swaps in the new binary and selected
+   sidecars (keeps `.bak` copies), then restarts.
 5. **Rolls back** to the backup if the new binary fails to become active.
 
 ### Options & environment

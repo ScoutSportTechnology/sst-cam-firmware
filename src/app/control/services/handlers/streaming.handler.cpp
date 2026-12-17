@@ -167,7 +167,7 @@ auto StreamingHandler::CommitStreamingSession(
         streaming_.StopPlatformStream(kEgressStreamId);
         return false;
     }
-    if (proxy_ != nullptr) {
+    if (proxy_ != nullptr && proxy_->Enabled()) {
         (void)proxy_->Start(sst::raw_capture::ProxyOwners::Owner::kStreaming,
                             state.config->match_uuid, state.config->video_output_path);
     }
