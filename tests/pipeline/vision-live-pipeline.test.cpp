@@ -632,6 +632,79 @@ TEST(VisionLivePipeline, NotifiesSessionWhenCaptureFailsAfterStart) {
     EXPECT_EQ(failures, 1);
 }
 
+TEST(VisionLivePipeline, StaysRecoveringUntilAFrameReachesBothOutputs) {
+    class BlockFirstRender final : public IVirtualCameraRenderer {
+       public:
+        explicit BlockFirstRender(IVirtualCameraRenderer& renderer) : renderer_(renderer) {}
+        std::mutex mutex;
+        std::condition_variable ready;
+        bool entered = false;
+        bool release = false;
+        auto Render(const FramePair& pair, const sst::vision::VirtualCameraPose& pose)
+            -> std::optional<sst::capture::Frame> override {
+            std::unique_lock lock(mutex);
+            if (!entered) {
+                entered = true;
+                ready.notify_all();
+                ready.wait(lock, [&] { return release; });
+                return std::nullopt;
+            }
+            lock.unlock();
+            return renderer_.Render(pair, pose);
+        }
+
+       private:
+        IVirtualCameraRenderer& renderer_;
+    };
+    auto hardware = std::make_shared<PairHardware>();
+    sst::capture::argus::DirectCapture capture(hardware, true);
+    PairDetector detector;
+    sst::vision::RigEstimateGeometry geometry;
+    sst::vision::DomainTracker tracker(geometry);
+    sst::vision::DomainDirector director;
+    sst::adapters::processing::OpenCvPostprocessor postprocessor(
+        {.output_width = 4, .output_height = 2});
+    sst::adapters::processing::CpuVirtualCameraRenderer cpu_renderer(postprocessor, 4, 2, CopyCpu);
+    BlockFirstRender renderer(cpu_renderer);
+    CollectSink record;
+    CollectSink stream;
+    VisionLivePipeline pipeline(capture, detector, tracker, director, renderer, record, stream);
+    ASSERT_TRUE(pipeline.Start());
+    const auto now = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                         std::chrono::steady_clock::now().time_since_epoch())
+                         .count();
+    hardware->Feed(static_cast<std::uint64_t>(now));
+    bool entered = false;
+    {
+        std::unique_lock lock(renderer.mutex);
+        entered = renderer.ready.wait_for(lock, 2s, [&] { return renderer.entered; });
+    }
+    if (entered) {
+        EXPECT_EQ(pipeline.CameraHealth(0), sst_cam::CAMERA_HEALTH_RECOVERING);
+        EXPECT_EQ(pipeline.CameraHealth(1), sst_cam::CAMERA_HEALTH_RECOVERING);
+        EXPECT_TRUE(record.first_pixels.empty());
+        EXPECT_TRUE(stream.first_pixels.empty());
+    }
+    {
+        std::lock_guard lock(renderer.mutex);
+        renderer.release = true;
+        renderer.ready.notify_all();
+    }
+    ASSERT_TRUE(entered);
+    hardware->Feed(static_cast<std::uint64_t>(now) + 100'000'000);
+    ASSERT_TRUE(stream.WaitFor(1));
+    const auto deadline = std::chrono::steady_clock::now() + 2s;
+    while (pipeline.CameraHealth(0) != sst_cam::CAMERA_HEALTH_OK &&
+           std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::sleep_for(2ms);
+    }
+    EXPECT_EQ(pipeline.CameraHealth(0), sst_cam::CAMERA_HEALTH_OK);
+    EXPECT_EQ(pipeline.CameraHealth(1), sst_cam::CAMERA_HEALTH_OK);
+    pipeline.Stop();
+    EXPECT_EQ(record.first_pixels.size(), 1);
+    EXPECT_EQ(stream.first_pixels.size(), 1);
+}
+
 TEST(VisionLivePipeline, FailsSessionWhenValidPairsCannotRender) {
     class ImmediateDetector final : public PairDetector {
        public:

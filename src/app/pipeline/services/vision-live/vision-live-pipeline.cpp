@@ -268,7 +268,9 @@ auto VisionLivePipeline::Run() -> void {
             last_pair_time_ = clock_now;
             stall_since_.reset();
             for (auto& health : health_) {
-                health = sst_cam::CAMERA_HEALTH_OK;
+                if (health == sst_cam::CAMERA_HEALTH_UNKNOWN) {
+                    health = sst_cam::CAMERA_HEALTH_RECOVERING;
+                }
             }
             if (detector_failed_) {
                 throw std::runtime_error("detector rejected inference");
@@ -299,6 +301,9 @@ auto VisionLivePipeline::Run() -> void {
                 latest_ = stream_frame;
             }
             stream_sink_.Push(stream_frame);
+            for (auto& health : health_) {
+                health = sst_cam::CAMERA_HEALTH_OK;
+            }
         } catch (const std::exception& error) {
             spdlog::error("VisionLivePipeline: capture or render failed: {}", error.what());
             for (auto& health : health_) {
