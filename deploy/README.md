@@ -137,9 +137,11 @@ systemctl status sst-cam-firmware
      only in the DEFAULT label's APPEND in `/boot/extlinux/extlinux.conf`. Other
      labels stay untouched. Changes take effect on the **next boot**; restore
      `/boot/extlinux/extlinux.conf.bak-sstcam` to roll back.
-3. **No-op** if the installed binary already matches (sha256).
-4. Stops the service, **atomically** swaps in the new binary (keeps a `.bak`),
-   restarts.
+3. **No-op** only if the installed binary matches its sha256 and every selected
+   sidecar matches the staged copy; a changed module is installed even when the
+   binary is unchanged.
+4. Stops the service, **atomically** swaps in the new binary and selected
+   sidecars (keeps `.bak` copies), then restarts.
 5. **Rolls back** to the backup if the new binary fails to become active.
 
 ### Options & environment
