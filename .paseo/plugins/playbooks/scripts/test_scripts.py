@@ -12,21 +12,35 @@ SCRIPTS = Path(__file__).parent
 
 
 class ScriptTests(unittest.TestCase):
-    def run_wait(self, runs, paths="tools/vision/runner.py", head="abc", merge="merge-sha", runs_sha="abc"):
+    def run_wait(self, runs, paths="tools/vision/runner.py", head="abc", merge="merge-sha", runs_sha="abc", older=""):
         with tempfile.TemporaryDirectory() as temp:
             fake_gh = Path(temp, "gh")
             fake_gh.write_text("#!/usr/bin/env bash\ncase \"$1 $2\" in\n"
-                               "'pr view') if [[ \"$*\" == *potentialMergeCommit* ]]; then echo \"${MERGE_SHA:-merge-sha}\"; else echo \"${HEAD_SHA:-abc}\"; fi;;\n"
+                               "'pr view') if [[ \"$*\" == *potentialMergeCommit* ]]; then echo \"${MERGE_SHA:-merge-sha}\"; else echo \"$HEAD_SHA\"; fi;;\n"
                                "'pr diff') echo \"${PATHS:-tools/vision/runner.py}\";;\n"
                                "'run list') if [[ \" $* \" == *\" --commit $RUNS_SHA \"* ]]; then echo \"${RUNS:-[]}\"; else echo '[]'; fi;;\nesac\n")
             fake_gh.chmod(0o755)
+            # Only the commit in $OLDER_SHA is an ancestor of the PR's sha.
+            fake_git = Path(temp, "git")
+            fake_git.write_text("#!/usr/bin/env bash\n"
+                                "[ \"$*\" = \"merge-base --is-ancestor $OLDER_SHA abc\" ]\n")
+            fake_git.chmod(0o755)
             env = dict(os.environ, PATH=f"{temp}:{os.environ['PATH']}",
                        HEAD_SHA=head, PATHS=paths, RUNS=json.dumps(runs),
-                       MERGE_SHA=merge, RUNS_SHA=runs_sha,
+                       MERGE_SHA=merge, RUNS_SHA=runs_sha, OLDER_SHA=older,
                        PLAYBOOK_INPUT_PR_URL="https://example.test/pull/1",
                        PLAYBOOK_INPUT_SHA="abc", PLAYBOOK_INPUT_BASE="development")
             return subprocess.run([SCRIPTS / "wait-ci.sh"], env=env,
                                   capture_output=True, text=True, check=False)
+
+    def test_waits_while_github_still_shows_the_previous_head(self):
+        # Right after a push GitHub can return the old head for a moment.
+        result = self.run_wait([], head="old", older="old")
+        self.assertEqual(result.returncode, 75, result.stdout + result.stderr)
+
+    def test_waits_when_github_does_not_answer(self):
+        result = self.run_wait([], head="", older="")
+        self.assertEqual(result.returncode, 75, result.stdout + result.stderr)
 
     def run_hil(self, session_rc=0, power="off", commands="bash tests/hil-smoke.sh"):
         with tempfile.TemporaryDirectory() as temp:
