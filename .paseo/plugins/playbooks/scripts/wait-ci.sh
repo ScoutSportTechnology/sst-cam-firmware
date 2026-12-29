@@ -3,7 +3,17 @@ set -euo pipefail
 url=${PLAYBOOK_INPUT_PR_URL:?}
 sha=${PLAYBOOK_INPUT_SHA:?}
 base=${PLAYBOOK_INPUT_BASE:?}
-[ "$(gh pr view "$url" --json headRefOid --jq .headRefOid)" = "$sha" ] || { echo '{"summary":"PR head changed since checks; rebuild and reopen"}'; exit 1; }
+head=$(gh pr view "$url" --json headRefOid --jq .headRefOid) || head=
+if [ "$head" != "$sha" ]; then
+  # Right after a push GitHub can still return the previous head: an older commit of this
+  # branch means wait. Any other commit was pushed by someone else.
+  if [ -z "$head" ] || git merge-base --is-ancestor "$head" "$sha" 2>/dev/null; then
+    echo '{"summary":"Waiting for GitHub to show the pushed commit"}'
+    exit 75
+  fi
+  echo '{"summary":"PR head changed since checks; rebuild and reopen"}'
+  exit 1
+fi
 # Only the current PR head matters; never use checks/statuses endpoints here.
 paths=$(gh pr diff "$url" --name-only)
 if [ "$base" != main ] && ! printf '%s\n' "$paths" | grep -Eq '^(src|tests|tools|cmake|compiler-image|scripts|deploy|proto|conan|\.devcontainer|\.github/workflows)/|^(justfile|CMakeLists.txt|CMakePresets.json|conanfile.py|conan.lock)$'; then
